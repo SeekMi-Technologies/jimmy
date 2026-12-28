@@ -302,12 +302,18 @@ public final class WorkoutCoordinator {
                 return "Started \(firstPlan.name)"
             }
             return "Create a workout plan first."
-        case .ready, .rest:
+        case .ready:
             let events = stateMachine.triggerStart(now: now)
             handleEvents(events)
             refreshSnapshot(forceLiveActivity: true)
             appendLog("[\(source)] Triggered Start")
             return "Started \(snapshot.currentStep?.exerciseName ?? "set")"
+        case .rest:
+            let events = stateMachine.triggerStart(now: now)
+            handleEvents(events)
+            refreshSnapshot(forceLiveActivity: true)
+            appendLog("[\(source)] Ended Rest Early -> Ready")
+            return "Ready for \(snapshot.currentStep?.exerciseName ?? "set")"
         case .active:
             let events = stateMachine.completeActiveSet(now: now)
             handleEvents(events)

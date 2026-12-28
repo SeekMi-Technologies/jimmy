@@ -59,7 +59,7 @@ public struct JimmyActivityAttributes: ActivityAttributes {
             switch phase {
             case .ready: return "Start"
             case .active: return "Done"
-            case .rest: return "Start"
+            case .rest: return "End Rest"
             case .paused: return "Resume"
             case .idle, .completed: return "Start"
             }
