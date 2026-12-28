@@ -91,9 +91,13 @@ final class WorkoutCoordinatorE2ETests: XCTestCase {
         XCTAssertEqual(coordinator.snapshot.phase, .ready)
         XCTAssertEqual(coordinator.snapshot.currentStep?.exerciseName, "俯卧撑")
 
-        // 8. Start final set via single nod, complete via double-nod, undo within 3s -> recording stays alive
+        // 8. Start final set via single nod; immediate double-nod inside 3.5s guard must be ignored,
+        //    then after 4s of working out double-nod completes -> undo within 3s keeps recording alive
         feed(.singleNod)
         XCTAssertEqual(coordinator.snapshot.phase, .active)
+        feed(.doubleNod)
+        XCTAssertEqual(coordinator.snapshot.phase, .active)
+        clock += 4.0
         feed(.doubleNod)
         XCTAssertEqual(coordinator.snapshot.phase, .completed)
         XCTAssertTrue(coordinator.isRecordingIMU, "IMU recording must stay alive during the 3s final-set undo window")

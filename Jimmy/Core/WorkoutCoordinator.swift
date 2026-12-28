@@ -44,9 +44,16 @@ public final class WorkoutCoordinator {
         }
     }
 
+    /// Minimum active-set duration (in IMU stream seconds) before Double-Nod completion is accepted,
+    /// preventing residual head motion right after starting a set from finishing it prematurely.
+    public var activeSetDoubleNodGuardSeconds: Double = 3.5
+
     private var tickTask: Task<Void, Never>?
     private var completionTeardownTask: Task<Void, Never>?
     private var lastLiveActivityUpdate: Date = .distantPast
+    private var lastResumePromptAt: Date = .distantPast
+    private var activeSetStartSampleTs: Double?
+    private var needsActiveSetGuard: Bool = false
 
     public init() {
         self.snapshot = stateMachine.snapshot(now: Date())
@@ -230,19 +237,13 @@ public final class WorkoutCoordinator {
             self?.handlePause(reason: .audioInterruption, source: "AudioInterruption")
         }
         audioEngine.onInterruptionEnded = { [weak self] _ in
-            guard let self, self.snapshot.phase == .paused else { return }
-            _ = self.stateMachine.openResponseWindow(now: Date())
-            self.audioEngine.speakCue("继续吗")
-            self.refreshSnapshot(forceLiveActivity: true)
+            self?.promptResumeIfPaused()
         }
         audioEngine.onHeadphonesDisconnected = { [weak self] in
             self?.handlePause(reason: .headphonesRemoved, source: "RouteChange")
         }
         audioEngine.onHeadphonesConnected = { [weak self] _ in
-            guard let self, self.snapshot.phase == .paused else { return }
-            _ = self.stateMachine.openResponseWindow(now: Date())
-            self.audioEngine.speakCue("继续吗")
-            self.refreshSnapshot(forceLiveActivity: true)
+            self?.promptResumeIfPaused()
         }
 
         motionEngine.onLog = { [weak self] msg in
@@ -255,10 +256,8 @@ public final class WorkoutCoordinator {
             guard let self else { return }
             if !connected {
                 self.handlePause(reason: .headphonesRemoved, source: "AirPodsMotion")
-            } else if self.snapshot.phase == .paused {
-                _ = self.stateMachine.openResponseWindow(now: Date())
-                self.audioEngine.speakCue("继续吗")
-                self.refreshSnapshot(forceLiveActivity: true)
+            } else {
+                self.promptResumeIfPaused()
             }
         }
         motionEngine.onSample = { [weak self] sample in
@@ -270,6 +269,15 @@ public final class WorkoutCoordinator {
         }
     }
 
+    private func promptResumeIfPaused(now: Date = Date()) {
+        guard stateMachine.phase == .paused else { return }
+        guard now.timeIntervalSince(lastResumePromptAt) >= 3.0 else { return }
+        lastResumePromptAt = now
+        _ = stateMachine.openResponseWindow(now: now)
+        audioEngine.speakCue("继续吗")
+        refreshSnapshot(forceLiveActivity: true)
+    }
+
     func handleIncomingIMUSample(_ sample: IMUSample) {
         latestSample = sample
         if isRecordingIMU {
@@ -278,10 +286,31 @@ public final class WorkoutCoordinator {
         }
 
         let snap = stateMachine.snapshot(now: Date())
+        let allowActiveDoubleNod: Bool
+        if snap.phase == .active {
+            if needsActiveSetGuard {
+                if activeSetStartSampleTs == nil {
+                    activeSetStartSampleTs = sample.ts
+                }
+                if let startTs = activeSetStartSampleTs,
+                   (sample.ts - startTs) >= activeSetDoubleNodGuardSeconds {
+                    needsActiveSetGuard = false
+                    allowActiveDoubleNod = true
+                } else {
+                    allowActiveDoubleNod = false
+                }
+            } else {
+                allowActiveDoubleNod = true
+            }
+        } else {
+            activeSetStartSampleTs = nil
+            allowActiveDoubleNod = false
+        }
+
         let gesture = gestureDetector.process(
             sample: sample,
             isResponseWindowOpen: snap.isInResponseWindow,
-            isActiveSet: snap.phase == .active,
+            isActiveSet: allowActiveDoubleNod,
             isUndoWindowOpen: snap.canUndoCompletion
         )
         guard let gesture else { return }
@@ -318,6 +347,9 @@ public final class WorkoutCoordinator {
             case .workoutStarted(let step):
                 audioEngine.speakCue("\(step.exerciseName)第\(step.setIndex)组")
             case .setStarted:
+                gestureDetector.reset()
+                activeSetStartSampleTs = nil
+                needsActiveSetGuard = true
                 audioEngine.playChime(.confirm)
             case .setCompleted(_, let rest):
                 audioEngine.playChime(.setDone)
@@ -327,6 +359,8 @@ public final class WorkoutCoordinator {
             case .completionUndone(let step):
                 completionTeardownTask?.cancel()
                 completionTeardownTask = nil
+                gestureDetector.reset()
+                needsActiveSetGuard = false
                 audioEngine.playChime(.undo)
                 appendLog("Restored active set: \(step.exerciseName)")
             case .restWarning15s:
