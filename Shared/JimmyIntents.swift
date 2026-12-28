@@ -9,23 +9,23 @@ public enum JimmyCommandRouter {
 }
 
 public struct AdvanceWorkoutIntent: LiveActivityIntent {
-    public static let title: LocalizedStringResource = "推进训练状态"
-    public static let description = IntentDescription("开始当前组、完成本组，或从暂停状态恢复。")
+    public static let title: LocalizedStringResource = "Advance Workout"
+    public static let description = IntentDescription("Start the current set, complete an active set, or resume from pause.")
 
     public init() {}
 
     @MainActor
     public func perform() async throws -> some IntentResult & ProvidesDialog {
-        let reply = JimmyCommandRouter.onAdvance?() ?? "请先打开 Jimmy 开始训练"
+        let reply = JimmyCommandRouter.onAdvance?() ?? "Open Jimmy to start a workout."
         return .result(dialog: IntentDialog(stringLiteral: reply))
     }
 }
 
 public struct AddRestTimeIntent: LiveActivityIntent {
-    public static let title: LocalizedStringResource = "多歇一分钟"
-    public static let description = IntentDescription("为当前组间歇或超休增加休息时间。")
+    public static let title: LocalizedStringResource = "Add Rest Time"
+    public static let description = IntentDescription("Add extra rest minutes during rest or extra time.")
 
-    @Parameter(title: "分钟数", default: 1)
+    @Parameter(title: "Minutes", default: 1)
     public var minutes: Int
 
     public init() {
@@ -39,20 +39,20 @@ public struct AddRestTimeIntent: LiveActivityIntent {
     @MainActor
     public func perform() async throws -> some IntentResult & ProvidesDialog {
         let seconds = max(1, minutes) * 60
-        let reply = JimmyCommandRouter.onAddRestSeconds?(seconds) ?? "当前不在休息阶段"
+        let reply = JimmyCommandRouter.onAddRestSeconds?(seconds) ?? "Not resting right now."
         return .result(dialog: IntentDialog(stringLiteral: reply))
     }
 }
 
 public struct SkipExerciseIntent: LiveActivityIntent {
-    public static let title: LocalizedStringResource = "跳过当前动作"
-    public static let description = IntentDescription("跳过当前动作的剩余组数，进入下一个动作。")
+    public static let title: LocalizedStringResource = "Skip Exercise"
+    public static let description = IntentDescription("Skip remaining sets of the current exercise.")
 
     public init() {}
 
     @MainActor
     public func perform() async throws -> some IntentResult & ProvidesDialog {
-        let reply = JimmyCommandRouter.onSkipExercise?() ?? "当前没有进行中的训练"
+        let reply = JimmyCommandRouter.onSkipExercise?() ?? "No active workout."
         return .result(dialog: IntentDialog(stringLiteral: reply))
     }
 }
@@ -62,31 +62,30 @@ public struct JimmyAppShortcuts: AppShortcutsProvider {
         AppShortcut(
             intent: AddRestTimeIntent(),
             phrases: [
-                "用 \(.applicationName) 多歇一分钟",
-                "\(.applicationName) 多歇一分钟",
-                "Add rest in \(.applicationName)"
+                "Add rest in \(.applicationName)",
+                "Add one minute in \(.applicationName)",
+                "Rest longer in \(.applicationName)"
             ],
-            shortTitle: "多歇一分钟",
+            shortTitle: "Add Rest",
             systemImageName: "timer"
         )
         AppShortcut(
             intent: SkipExerciseIntent(),
             phrases: [
-                "用 \(.applicationName) 跳过当前动作",
-                "\(.applicationName) 跳过",
-                "Skip exercise in \(.applicationName)"
+                "Skip exercise in \(.applicationName)",
+                "Next exercise in \(.applicationName)"
             ],
-            shortTitle: "跳过动作",
+            shortTitle: "Skip Exercise",
             systemImageName: "forward.end"
         )
         AppShortcut(
             intent: AdvanceWorkoutIntent(),
             phrases: [
-                "用 \(.applicationName) 推进状态",
-                "\(.applicationName) 下一步",
-                "Next set in \(.applicationName)"
+                "Next set in \(.applicationName)",
+                "Complete set in \(.applicationName)",
+                "Start set in \(.applicationName)"
             ],
-            shortTitle: "推进训练",
+            shortTitle: "Advance Workout",
             systemImageName: "play.fill"
         )
     }

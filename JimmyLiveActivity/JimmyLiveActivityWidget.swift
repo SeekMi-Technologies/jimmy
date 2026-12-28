@@ -14,7 +14,7 @@ struct JimmyLiveActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: JimmyActivityAttributes.self) { context in
             LockScreenBannerView(state: context.state)
-                .activityBackgroundTint(.black.opacity(0.85))
+                .activityBackgroundTint(.black.opacity(0.88))
                 .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
             DynamicIsland {
@@ -23,14 +23,14 @@ struct JimmyLiveActivityWidget: Widget {
                         Text(context.state.exerciseName)
                             .font(.headline)
                             .lineLimit(1)
-                        Text("第 \(context.state.setBadge) 组 · \(context.state.phase.displayTitle)")
+                        Text("\(context.state.setBadge) · \(context.state.phase.displayTitle)")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     Text(context.state.timerDisplay)
-                        .font(.title2.monospacedDigit().bold())
+                        .font(.title3.monospacedDigit().bold())
                         .foregroundStyle(accentColor(for: context.state.phase))
                 }
                 DynamicIslandExpandedRegion(.bottom) {
@@ -39,16 +39,32 @@ struct JimmyLiveActivityWidget: Widget {
                             Label(reason.displayTitle, systemImage: "pause.circle.fill")
                                 .font(.caption)
                                 .foregroundStyle(.orange)
-                        } else if context.state.isResponseWindowOpen {
-                            Label("点头开始 / 摇头跳过", systemImage: "airpods.gen4")
-                                .font(.caption)
+                        } else if context.state.phase == .ready {
+                            Label("Nod to Start · Shake to Skip", systemImage: "airpods.gen4")
+                                .font(.caption2)
                                 .foregroundStyle(.green)
+                        } else if context.state.phase == .active {
+                            Label("Nod when done", systemImage: "airpods.gen4")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
                         } else {
-                            Text("Jimmy 后台运行中")
-                                .font(.caption)
+                            Text("Jimmy")
+                                .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
+                        if context.state.phase == .rest || context.state.phase == .ready {
+                            Button(intent: AddRestTimeIntent(minutes: 1)) {
+                                Text("+1m")
+                                    .font(.caption.bold())
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(.white.opacity(0.18))
+                                    .foregroundStyle(.white)
+                                    .clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
                         Button(intent: AdvanceWorkoutIntent()) {
                             Text(context.state.primaryActionLabel)
                                 .font(.caption.bold())
@@ -96,8 +112,9 @@ private struct LockScreenBannerView: View {
                     Text(state.exerciseName)
                         .font(.headline)
                         .foregroundStyle(.white)
+                        .lineLimit(1)
                     Text(state.setBadge)
-                        .font(.caption.monospacedDigit().bold())
+                        .font(.caption2.monospacedDigit().bold())
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(.white.opacity(0.18))
@@ -112,7 +129,7 @@ private struct LockScreenBannerView: View {
             Spacer()
 
             Text(state.timerDisplay)
-                .font(.title2.monospacedDigit().bold())
+                .font(.title3.monospacedDigit().bold())
                 .foregroundStyle(timerColor)
 
             Button(intent: AdvanceWorkoutIntent()) {
@@ -132,12 +149,18 @@ private struct LockScreenBannerView: View {
 
     private var subtitleText: String {
         if let reason = state.pauseReason {
-            return "已暂停 · \(reason.displayTitle)"
+            return "Paused · \(reason.displayTitle)"
         }
-        if state.isResponseWindowOpen {
-            return "\(state.phase.displayTitle) · 点头确认 / 摇头跳过"
+        switch state.phase {
+        case .ready:
+            return "Ready · Nod to start"
+        case .active:
+            return state.targetBadge.isEmpty ? "Active · Nod when done" : "Active · \(state.targetBadge)"
+        case .rest:
+            return "Rest"
+        default:
+            return state.phase.displayTitle
         }
-        return state.phase.displayTitle
     }
 
     private var timerColor: Color {

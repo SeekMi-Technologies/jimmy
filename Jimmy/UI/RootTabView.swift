@@ -1,0 +1,46 @@
+import SwiftUI
+
+struct RootTabView: View {
+    @Bindable var coordinator: WorkoutCoordinator
+    @State private var showDebugSheet = false
+    @State private var showActiveWorkout = false
+
+    var body: some View {
+        TabView {
+            PlanListView(
+                coordinator: coordinator,
+                onStartPlan: { plan in
+                    coordinator.startWorkout(plan: plan)
+                    showActiveWorkout = true
+                },
+                onOpenDebug: { showDebugSheet = true }
+            )
+            .tabItem {
+                Label("Plans", systemImage: "list.bullet.clipboard")
+            }
+
+            WorkoutHistoryView(
+                coordinator: coordinator,
+                onOpenDebug: { showDebugSheet = true }
+            )
+            .tabItem {
+                Label("History", systemImage: "clock.arrow.circlepath")
+            }
+        }
+        .fullScreenCover(isPresented: $showActiveWorkout) {
+            ActiveWorkoutView(
+                coordinator: coordinator,
+                onDismiss: { showActiveWorkout = false },
+                onOpenDebug: { showDebugSheet = true }
+            )
+        }
+        .sheet(isPresented: $showDebugSheet) {
+            DebugSheetView(coordinator: coordinator)
+        }
+        .onChange(of: coordinator.snapshot.phase) { _, newPhase in
+            if newPhase != .idle && newPhase != .completed && !showActiveWorkout {
+                showActiveWorkout = true
+            }
+        }
+    }
+}

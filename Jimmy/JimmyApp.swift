@@ -6,7 +6,7 @@ struct JimmyApp: App {
 
     var body: some Scene {
         WindowGroup {
-            Stage1ConsoleView(coordinator: coordinator)
+            RootTabView(coordinator: coordinator)
         }
     }
 }
