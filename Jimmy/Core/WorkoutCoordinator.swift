@@ -277,7 +277,8 @@ public final class WorkoutCoordinator {
     public func startIMURecordingIfNeeded() {
         guard !isRecordingIMU else { return }
         do {
-            let tag = BundledExerciseCatalog.normalizeIMULabel(activePlanName.isEmpty ? "workout" : activePlanName)
+            let rawTag = BundledExerciseCatalog.normalizeIMULabel(activePlanName.isEmpty ? "workout" : activePlanName)
+            let tag = String(rawTag.prefix(40))
             let urls = try imuRecorder.startSession(tag: tag)
             isRecordingIMU = true
             recordedSampleCount = 0
