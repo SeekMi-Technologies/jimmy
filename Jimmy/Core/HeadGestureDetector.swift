@@ -83,6 +83,8 @@ public struct HeadGestureConfig: Sendable, Equatable {
     public var shakeMaxCrossAxis: Double = 1.6
     /// Reversal window for left-right shake in seconds.
     public var shakeReversalWindow: Double = 0.55
+    /// Yaw must settle across several samples to distinguish rest from a direction change.
+    public var shakeQuietDuration: TimeInterval = 0.10
 
     public init() {}
 }
@@ -108,7 +110,13 @@ public final class HeadGestureDetector: @unchecked Sendable {
     private var shakePhaseSign: Int = 0
     private var shakePhaseStartTs: Double = -10
 
-    private var waitingForRelease = false
+    private enum Release {
+        case free
+        case nod
+        case shake(quietSince: TimeInterval?)
+    }
+
+    private var release: Release = .free
 
     public init(
         config: HeadGestureConfig = HeadGestureConfig(),
@@ -132,20 +140,40 @@ public final class HeadGestureDetector: @unchecked Sendable {
     }
 
     public func reset() {
-        waitingForRelease = false
+        release = .free
         clearPendingGesture()
     }
 
     public func clearPendingGesture(at boundary: IMUSample? = nil) {
         clearPendingNod()
         shakePhaseSign = 0
-        if let boundary, !isReleased(boundary) { waitingForRelease = true }
+        guard let boundary else { return }
+        let projected = profile.project(sample: boundary)
+        if abs(projected.shake) >= config.shakePeakThreshold * 0.45 {
+            release = .shake(quietSince: nil)
+        } else if abs(projected.nod) >= config.nodPeakThreshold * 0.45 {
+            release = .nod
+        }
     }
 
-    private func isReleased(_ sample: IMUSample) -> Bool {
-        let projected = profile.project(sample: sample)
-        return abs(projected.nod) < config.nodPeakThreshold * 0.45 &&
-            abs(projected.shake) < config.shakePeakThreshold * 0.45
+    private func updateRelease(_ sample: IMUSample) {
+        switch release {
+        case .free: break
+        case .nod:
+            let projected = profile.project(sample: sample)
+            if abs(projected.nod) < config.nodPeakThreshold * 0.45 &&
+                abs(projected.shake) < config.shakePeakThreshold * 0.45 {
+                release = .free
+            }
+        case .shake(let quietSince):
+            if abs(profile.project(sample: sample).shake) >= config.shakePeakThreshold * 0.20 {
+                release = .shake(quietSince: nil)
+            } else if let quietSince {
+                if sample.ts - quietSince >= config.shakeQuietDuration { release = .free }
+            } else {
+                release = .shake(quietSince: sample.ts)
+            }
+        }
     }
 
     public func process(
@@ -155,14 +183,11 @@ public final class HeadGestureDetector: @unchecked Sendable {
     ) -> HeadGestureEvent? {
         let ts = sample.ts
 
-        // Consume the return stroke once. Re-arm on release, with no time lockout.
-        if waitingForRelease {
-            guard isReleased(sample) else { return nil }
-            waitingForRelease = false
-        }
-        if allowShake {
+        updateRelease(sample)
+        if case .nod = release { return nil }
+        if allowShake, case .free = release {
             if let shakeEvent = detectShake(sample: sample) {
-                waitingForRelease = true
+                release = .shake(quietSince: nil)
                 clearPendingNod()
                 return shakeEvent
             }
@@ -181,7 +206,7 @@ public final class HeadGestureDetector: @unchecked Sendable {
                     elapsed >= config.doubleNodMinInterval &&
                     elapsed <= config.doubleNodMaxInterval {
                     firstNodPulseTs = -10
-                    waitingForRelease = true
+                    release = .nod
                     shakePhaseSign = 0
                     return .nod
                 } else {

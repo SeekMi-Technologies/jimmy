@@ -122,6 +122,22 @@ final class HeadGestureDetectorTests: XCTestCase {
         XCTAssertEqual(events, [.nod, .nod], "Two distinct double nods spaced 0.8s apart must both fire")
     }
 
+    func testContinuousShakeSkipsOnceUntilYawSettles() {
+        let detector = HeadGestureDetector()
+        var skips = 0
+        for frame in 0..<121 {
+            let moving = frame < 60 || frame >= 81
+            let yaw = moving ? 3 * sin(Double(frame) * .pi / 10) : 0
+            let sample = makeSample(ts: Double(frame) / 50, rz: yaw)
+            if detector.process(sample: sample, allowNod: true, allowShake: true) == .shake {
+                skips += 1
+                detector.clearPendingGesture(at: sample)
+            }
+            if frame == 60 { XCTAssertEqual(skips, 1) }
+        }
+        XCTAssertEqual(skips, 2)
+    }
+
     func testAirPods4RzShakeWithRxCouplingTriggersShakeOnlyWhenAllowed() {
         let detector = HeadGestureDetector()
         let dt = 1.0 / 50.0
