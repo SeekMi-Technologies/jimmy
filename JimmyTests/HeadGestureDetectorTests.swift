@@ -104,5 +104,36 @@ final class HeadGestureDetectorTests: XCTestCase {
             }
         }
         XCTAssertTrue(activeEvents.isEmpty)
+
+        // Steady 90 BPM head-bobbing (every 0.667s) while response window opens -> must NOT start set
+        detector.reset()
+        let dt = 1.0 / 60.0
+        var t = 1.0
+        var windowEvents: [HeadGestureEvent] = []
+        for beat in 0..<6 {
+            let beatStart = t
+            let isWindowOpen = beat >= 4
+            for step in 0..<40 { // 40 frames @ 60Hz = 0.667s (90 BPM)
+                let rotX: Double = step < 6 ? 2.4 : (step < 12 ? -1.4 : 0.0)
+                let sample = IMUSample(
+                    ts: beatStart + Double(step) * dt,
+                    pitch: 0, roll: 0, yaw: 0,
+                    rx: rotX, ry: 0, rz: 0,
+                    gx: 0, gy: 0, gz: -1,
+                    ax: 0, ay: 0, az: 0,
+                    label: "rest"
+                )
+                if let event = detector.process(
+                    sample: sample,
+                    isResponseWindowOpen: isWindowOpen,
+                    isActiveSet: false,
+                    isUndoWindowOpen: false
+                ) {
+                    windowEvents.append(event)
+                }
+            }
+            t += 40.0 * dt
+        }
+        XCTAssertTrue(windowEvents.isEmpty)
     }
 }

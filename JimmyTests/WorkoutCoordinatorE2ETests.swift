@@ -54,8 +54,8 @@ final class WorkoutCoordinatorE2ETests: XCTestCase {
         XCTAssertEqual(coordinator.snapshot.phase, .active)
         XCTAssertEqual(coordinator.snapshot.currentStep?.setIndex, 1)
 
-        // Pause 2s after stopping head-bobbing before deliberate double-nod
-        clock += 2.0
+        // Pause past vibe lookback window after stopping head-bobbing before deliberate double-nod
+        clock += 3.2
 
         // 3. Deliberate double-nod completes set 1 -> enters Rest (30s)
         feed(.doubleNod)
