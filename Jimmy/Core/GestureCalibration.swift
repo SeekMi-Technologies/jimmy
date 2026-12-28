@@ -576,7 +576,9 @@ public final class CalibrationSessionEngine: @unchecked Sendable {
                 inBurst = true
                 burstStartTs = sample.ts
             } else if !isNod && (sample.ts - burstStartTs) >= 0.95 {
-                // Allow continuous unpaused left-right shakes to advance without stalling.
+                // Allow continuous unpaused left-right shakes to advance without stalling,
+                // and close the burst so stillness after cooldown cannot count a phantom rep.
+                inBurst = false
                 burstStartTs = sample.ts
                 repCompleted = true
             }
