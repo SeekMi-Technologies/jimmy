@@ -17,7 +17,7 @@ public final class LiveActivityManager {
             return
         }
 
-        endAll()
+        let staleActivityIDs = Set(Activity<JimmyActivityAttributes>.activities.map(\.id))
 
         do {
             let attributes = JimmyActivityAttributes(workoutTitle: title)
@@ -30,6 +30,13 @@ public final class LiveActivityManager {
             currentActivity = activity
             isActive = true
             onLog?("Live Activity started (id: \(activity.id))")
+            if !staleActivityIDs.isEmpty {
+                Task.detached {
+                    for existing in Activity<JimmyActivityAttributes>.activities where staleActivityIDs.contains(existing.id) {
+                        await existing.end(nil, dismissalPolicy: .immediate)
+                    }
+                }
+            }
         } catch {
             isActive = false
             onLog?("Live Activity start failed: \(error.localizedDescription)")
