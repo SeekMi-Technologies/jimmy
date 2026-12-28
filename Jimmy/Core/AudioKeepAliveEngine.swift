@@ -153,17 +153,25 @@ public final class AudioKeepAliveEngine: NSObject {
                 try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
                 try session.setActive(true)
             case .deactivateAndReactivate:
-                try session.setActive(false, options: .notifyOthersOnDeactivation)
+                if engine.isRunning {
+                    engine.pause()
+                }
+                do {
+                    try session.setActive(false, options: .notifyOthersOnDeactivation)
+                } catch {
+                    onLog?("Ducking deactivate warning: \(error.localizedDescription)")
+                }
                 try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
                 if isKeepAliveRunning {
                     try session.setActive(true)
-                    if !engine.isRunning {
-                        try engine.start()
-                    }
+                    try engine.start()
                 }
             }
             onLog?("Ducking released (\(duckReleaseMode.rawValue))")
         } catch {
+            if isKeepAliveRunning {
+                isKeepAliveRunning = engine.isRunning
+            }
             onLog?("Ducking release error: \(error.localizedDescription)")
         }
     }
