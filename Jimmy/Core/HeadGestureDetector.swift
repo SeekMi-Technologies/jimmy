@@ -201,7 +201,8 @@ public final class HeadGestureDetector: @unchecked Sendable {
         if isActiveSet, let armedTs = pendingDoubleNodTs {
             let elapsed = ts - armedTs
             let peakMotion = max(abs(sample.rx), max(abs(sample.ry), abs(sample.rz)))
-            if elapsed >= config.doubleNodSettleSeconds && peakMotion > config.doubleNodStillnessMaxRate {
+            if elapsed >= config.doubleNodSettleSeconds &&
+                (nodPhaseSign != 0 || peakMotion > config.doubleNodStillnessMaxRate) {
                 pendingDoubleNodTs = nil
                 return nil
             }
