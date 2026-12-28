@@ -633,7 +633,16 @@ public final class CalibrationSessionEngine: @unchecked Sendable {
                     } catch {
                         let msg = error.localizedDescription
                         isCoolingDown = false
-                        canRetryShakeOnly = true
+                        if let calErr = error as? GestureCalibrationError {
+                            switch calErr {
+                            case .insufficientShakeSamples, .axesNotSeparable:
+                                canRetryShakeOnly = true
+                            default:
+                                canRetryShakeOnly = false
+                            }
+                        } else {
+                            canRetryShakeOnly = false
+                        }
                         step = .failed(msg)
                         return [.failed(msg)]
                     }
