@@ -72,6 +72,6 @@ public enum CoachCueFormatter {
     }
 
     public static func calibrationComplete() -> String {
-        "Calibration complete. Try nodding or shaking to test."
+        "Calibration complete. Try double nodding or shaking to test."
     }
 }

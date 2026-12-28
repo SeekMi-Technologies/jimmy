@@ -29,9 +29,10 @@ struct JimmyLiveActivityWidget: Widget {
                     }
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    Text(context.state.timerDisplay)
+                    LiveTimerText(state: context.state)
                         .font(.title3.monospacedDigit().bold())
                         .foregroundStyle(accentColor(for: context.state.phase))
+                        .multilineTextAlignment(.trailing)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     HStack {
@@ -40,11 +41,11 @@ struct JimmyLiveActivityWidget: Widget {
                                 .font(.caption)
                                 .foregroundStyle(.orange)
                         } else if context.state.phase == .ready {
-                            Label("Nod to Start · Shake to Skip", systemImage: "airpods.gen4")
+                            Label("Double-Nod to Start · Shake to Skip", systemImage: "airpods.gen4")
                                 .font(.caption2)
                                 .foregroundStyle(.green)
                         } else if context.state.phase == .active {
-                            Label("Nod when done", systemImage: "airpods.gen4")
+                            Label("Double-Nod when done", systemImage: "airpods.gen4")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         } else {
@@ -82,8 +83,9 @@ struct JimmyLiveActivityWidget: Widget {
                     .font(.caption2.monospacedDigit().bold())
                     .foregroundStyle(accentColor(for: context.state.phase))
             } compactTrailing: {
-                Text(context.state.timerDisplay)
+                LiveTimerText(state: context.state)
                     .font(.caption2.monospacedDigit().bold())
+                    .frame(maxWidth: 52, alignment: .trailing)
             } minimal: {
                 Image(systemName: "figure.strengthtraining.traditional")
                     .foregroundStyle(accentColor(for: context.state.phase))
@@ -128,9 +130,10 @@ private struct LockScreenBannerView: View {
 
             Spacer()
 
-            Text(state.timerDisplay)
+            LiveTimerText(state: state)
                 .font(.title3.monospacedDigit().bold())
                 .foregroundStyle(timerColor)
+                .multilineTextAlignment(.trailing)
 
             Button(intent: AdvanceWorkoutIntent()) {
                 Text(state.primaryActionLabel)
@@ -153,9 +156,9 @@ private struct LockScreenBannerView: View {
         }
         switch state.phase {
         case .ready:
-            return "Ready · Nod to start"
+            return "Ready · Double-Nod to start"
         case .active:
-            return state.targetBadge.isEmpty ? "Active · Nod when done" : "Active · \(state.targetBadge)"
+            return state.targetBadge.isEmpty ? "Active · Double-Nod when done" : "Active · \(state.targetBadge)"
         case .rest:
             return "Rest"
         default:
@@ -170,6 +173,25 @@ private struct LockScreenBannerView: View {
         case .ready: return .yellow
         case .paused: return .orange
         case .completed, .idle: return .white
+        }
+    }
+}
+
+/// Renders native SpringBoard-driven live timers (60fps smooth, zero polling lag)
+/// for rest/timed countdowns and extra-rest count-ups.
+private struct LiveTimerText: View {
+    let state: JimmyActivityAttributes.ContentState
+
+    var body: some View {
+        if let start = state.timerStartDate, let end = state.timerEndDate, end > start {
+            Text(timerInterval: start...end, countsDown: true)
+        } else if state.phase == .ready, let start = state.timerStartDate {
+            HStack(spacing: 1) {
+                Text("+")
+                Text(start, style: .timer)
+            }
+        } else {
+            Text(state.timerDisplay)
         }
     }
 }

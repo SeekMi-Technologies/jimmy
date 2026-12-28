@@ -22,6 +22,7 @@ public struct WorkoutStateSnapshot: Equatable, Sendable {
     public let elapsedSeconds: Int
     public let remainingSeconds: Int
     public let extraRestSeconds: Int
+    public let isExtraRestActive: Bool
     public let isInResponseWindow: Bool
     public let canUndoCompletion: Bool
     public let undoRemainingSeconds: Int
@@ -42,6 +43,7 @@ public final class WorkoutStateMachine: @unchecked Sendable {
     private var phaseStartedAt: Date = .distantPast
     private var restDurationSeconds: Int = 0
     private var hasEmitted15sWarning: Bool = false
+    private var isExtraRestActive: Bool = false
     private var responseWindowEnd: Date = .distantPast
 
     private var undoDeadline: Date = .distantPast
@@ -77,6 +79,7 @@ public final class WorkoutStateMachine: @unchecked Sendable {
         phaseStartedAt = now
         restDurationSeconds = 0
         hasEmitted15sWarning = false
+        isExtraRestActive = false
         responseWindowEnd = now.addingTimeInterval(Self.responseWindowDuration)
         return [.workoutStarted(first)]
     }
@@ -91,6 +94,7 @@ public final class WorkoutStateMachine: @unchecked Sendable {
             phaseStartedAt = now
             restDurationSeconds = 0
             hasEmitted15sWarning = false
+            isExtraRestActive = false
             responseWindowEnd = .distantPast
             return [.setStarted(step)]
         default:
@@ -114,6 +118,7 @@ public final class WorkoutStateMachine: @unchecked Sendable {
         }
 
         stepIndex += 1
+        isExtraRestActive = false
         if completedStep.restSeconds <= 0 {
             phase = .ready
             phaseStartedAt = now
@@ -147,6 +152,7 @@ public final class WorkoutStateMachine: @unchecked Sendable {
         phaseStartedAt = prevStart
         restDurationSeconds = 0
         hasEmitted15sWarning = false
+        isExtraRestActive = false
         clearUndo()
         return [.completionUndone(steps[prevIndex])]
     }
@@ -167,6 +173,7 @@ public final class WorkoutStateMachine: @unchecked Sendable {
             phaseStartedAt = now
             restDurationSeconds = 0
             hasEmitted15sWarning = false
+            isExtraRestActive = false
             responseWindowEnd = now.addingTimeInterval(Self.responseWindowDuration)
             return [.exerciseSkipped(skippedName: skippedName, nextStep: steps[nextIndex])]
         } else {
@@ -192,6 +199,7 @@ public final class WorkoutStateMachine: @unchecked Sendable {
             phaseStartedAt = now
             restDurationSeconds = seconds
             hasEmitted15sWarning = seconds <= 15
+            isExtraRestActive = false
             responseWindowEnd = .distantPast
             return [.restExtended(addedSeconds: seconds, totalRemaining: seconds)]
         default:
@@ -258,6 +266,7 @@ public final class WorkoutStateMachine: @unchecked Sendable {
                 phaseStartedAt = now
                 restDurationSeconds = 0
                 hasEmitted15sWarning = false
+                isExtraRestActive = true
                 responseWindowEnd = now.addingTimeInterval(Self.responseWindowDuration)
                 if let next = currentStep {
                     events.append(.restFinished(nextStep: next))
@@ -288,14 +297,14 @@ public final class WorkoutStateMachine: @unchecked Sendable {
             extraRest = 0
         case .ready:
             remaining = 0
-            extraRest = elapsed
+            extraRest = isExtraRestActive ? elapsed : 0
         case .paused:
             if pausedFromPhase == .rest {
                 remaining = max(0, restDurationSeconds - elapsed)
                 extraRest = 0
             } else if pausedFromPhase == .ready {
                 remaining = 0
-                extraRest = elapsed
+                extraRest = isExtraRestActive ? elapsed : 0
             } else {
                 remaining = 0
                 extraRest = 0
@@ -329,6 +338,7 @@ public final class WorkoutStateMachine: @unchecked Sendable {
             elapsedSeconds: elapsed,
             remainingSeconds: remaining,
             extraRestSeconds: extraRest,
+            isExtraRestActive: isExtraRestActive,
             isInResponseWindow: now <= responseWindowEnd,
             canUndoCompletion: now <= undoDeadline,
             undoRemainingSeconds: undoRemaining,

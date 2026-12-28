@@ -9,6 +9,8 @@ public struct JimmyActivityAttributes: ActivityAttributes {
         public var phase: WorkoutPhase
         public var countdownSeconds: Int
         public var extraRestSeconds: Int
+        public var timerStartDate: Date?
+        public var timerEndDate: Date?
         public var pauseReason: PauseReason?
         public var isResponseWindowOpen: Bool
 
@@ -19,6 +21,8 @@ public struct JimmyActivityAttributes: ActivityAttributes {
             phase: WorkoutPhase,
             countdownSeconds: Int,
             extraRestSeconds: Int,
+            timerStartDate: Date? = nil,
+            timerEndDate: Date? = nil,
             pauseReason: PauseReason? = nil,
             isResponseWindowOpen: Bool = false
         ) {
@@ -28,6 +32,8 @@ public struct JimmyActivityAttributes: ActivityAttributes {
             self.phase = phase
             self.countdownSeconds = countdownSeconds
             self.extraRestSeconds = extraRestSeconds
+            self.timerStartDate = timerStartDate
+            self.timerEndDate = timerEndDate
             self.pauseReason = pauseReason
             self.isResponseWindowOpen = isResponseWindowOpen
         }

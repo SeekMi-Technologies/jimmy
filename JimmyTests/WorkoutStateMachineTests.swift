@@ -194,10 +194,33 @@ final class WorkoutStateMachineTests: XCTestCase {
         let readyAt = restStart.addingTimeInterval(130)
         _ = sm.tick(now: readyAt)
         XCTAssertEqual(sm.phase, .ready)
+        XCTAssertTrue(sm.snapshot(now: readyAt).isExtraRestActive)
         _ = sm.pause(reason: .manual, now: readyAt.addingTimeInterval(12))
         XCTAssertEqual(sm.snapshot(now: readyAt.addingTimeInterval(62)).extraRestSeconds, 12)
         _ = sm.resume(now: readyAt.addingTimeInterval(62))
         XCTAssertEqual(sm.snapshot(now: readyAt.addingTimeInterval(62)).extraRestSeconds, 12)
+    }
+
+    func testInitialReadyBeforeFirstSetNeverShowsExtraRest() {
+        let sm = WorkoutStateMachine()
+        let blocks = [
+            ExerciseBlock(exerciseName: "Pull-Up", imuLabel: "pull_up", sets: 2, kind: .reps, targetReps: 8, restSeconds: 30)
+        ]
+        _ = sm.startWorkout(blocks: blocks, now: t0)
+        XCTAssertEqual(sm.phase, .ready)
+
+        // Waiting 20s before Set 1 starts must NOT show Extra Rest
+        let beforeStart = sm.snapshot(now: t0.addingTimeInterval(20))
+        XCTAssertFalse(beforeStart.isExtraRestActive)
+        XCTAssertEqual(beforeStart.extraRestSeconds, 0)
+
+        // After completing Set 1 and finishing Rest countdown -> Extra Rest activates
+        _ = sm.triggerStart(now: t0.addingTimeInterval(20))
+        _ = sm.completeActiveSet(now: t0.addingTimeInterval(50))
+        _ = sm.tick(now: t0.addingTimeInterval(80))
+        let afterRest = sm.snapshot(now: t0.addingTimeInterval(87))
+        XCTAssertTrue(afterRest.isExtraRestActive)
+        XCTAssertEqual(afterRest.extraRestSeconds, 7)
     }
 
     func testUndoBoundaryAt799sVs801sAndFinalSetUndoFromCompleted() {

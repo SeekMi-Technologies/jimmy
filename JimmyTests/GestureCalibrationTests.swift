@@ -94,15 +94,12 @@ struct GestureCalibrationTests {
         // Nod & shake axes are strictly orthogonal
         #expect(abs(profile.nodAxis.dot(profile.shakeAxis)) < 0.01)
 
-        // Feed a rotated isolated nod + rotated shake into HeadGestureDetector with the fitted profile
+        // Feed a rotated double nod at 30 deg -> MUST fire with personalized profile!
         let detector = HeadGestureDetector(profile: profile)
-        var rotatedNod = makeGestureSequence(startTs: 10.0, axis: trueNodAxis, amplitude: 2.0, repetitions: 1)
-        // Add 0.65s trailing stillness for isolated-nod confirmation
-        let lastTs = rotatedNod.last!.ts + 0.02
-        rotatedNod += makeSamples(startTs: lastTs, count: 35) { _ in .zero }
+        let rotatedDoubleNod = makeGestureSequence(startTs: 10.0, axis: trueNodAxis, amplitude: 2.1, repetitions: 2)
 
         var events: [HeadGestureEvent] = []
-        for s in rotatedNod {
+        for s in rotatedDoubleNod {
             if let e = detector.process(sample: s, allowNod: true, allowShake: true) {
                 events.append(e)
             }
@@ -136,15 +133,14 @@ struct GestureCalibrationTests {
         #expect(heavyProfile.nodPeakThreshold > 1.8)
         #expect(gentleProfile.shakePeakThreshold < heavyProfile.shakePeakThreshold)
 
-        // Gentle 1.15 rad/s nod MUST trigger with gentleProfile, and MUST NOT trigger with heavyProfile
-        var testNod = makeGestureSequence(startTs: 10.0, axis: .unitX, amplitude: 1.15, repetitions: 1)
-        testNod += makeSamples(startTs: testNod.last!.ts + 0.02, count: 35) { _ in .zero }
+        // Gentle 1.15 rad/s double nod MUST trigger with gentleProfile, and MUST NOT trigger with heavyProfile
+        let testDoubleNod = makeGestureSequence(startTs: 10.0, axis: .unitX, amplitude: 1.15, repetitions: 2)
 
         let gentleDetector = HeadGestureDetector(profile: gentleProfile)
         let heavyDetector = HeadGestureDetector(profile: heavyProfile)
 
-        let gentleEvents = testNod.compactMap { gentleDetector.process(sample: $0, allowNod: true, allowShake: true) }
-        let heavyEvents = testNod.compactMap { heavyDetector.process(sample: $0, allowNod: true, allowShake: true) }
+        let gentleEvents = testDoubleNod.compactMap { gentleDetector.process(sample: $0, allowNod: true, allowShake: true) }
+        let heavyEvents = testDoubleNod.compactMap { heavyDetector.process(sample: $0, allowNod: true, allowShake: true) }
 
         #expect(gentleEvents == [.nod])
         #expect(heavyEvents.isEmpty)
@@ -247,18 +243,27 @@ struct GestureCalibrationTests {
         #expect(fittedProfile != nil)
         #expect(fittedProfile?.isPersonalized == true)
 
-        // Step 4: Sandbox detects consecutive nods and shakes cleanly without false music-bobbing rejections
-        let sandboxNod1 = HeadphoneMotionEngine.buildMockFrames(for: .nod, startTs: 15.0)
-        let sandboxNod2 = HeadphoneMotionEngine.buildMockFrames(for: .nod, startTs: 16.5)
+        // Step 4: Sandbox detects double nods and shakes cleanly, while ignoring single accidental nods
+        let singleNod = HeadphoneMotionEngine.buildMockFrames(for: .nod, startTs: 14.0)
+        var singleNodCount = 0
+        for s in singleNod {
+            for ev in engine.ingest(s) {
+                if ev == .sandboxEvent(.nodDetected) { singleNodCount += 1 }
+            }
+        }
+        #expect(singleNodCount == 0)
+
+        let sandboxDN1 = HeadphoneMotionEngine.buildMockFrames(for: .doubleNod, startTs: 15.5)
+        let sandboxDN2 = HeadphoneMotionEngine.buildMockFrames(for: .doubleNod, startTs: 17.5)
         var nodCount = 0
-        for s in (sandboxNod1 + sandboxNod2) {
+        for s in (sandboxDN1 + sandboxDN2) {
             for ev in engine.ingest(s) {
                 if ev == .sandboxEvent(.nodDetected) { nodCount += 1 }
             }
         }
         #expect(nodCount == 2)
 
-        let sandboxShake = HeadphoneMotionEngine.buildMockFrames(for: .shake, startTs: 19.0)
+        let sandboxShake = HeadphoneMotionEngine.buildMockFrames(for: .shake, startTs: 20.0)
         var sawShake = false
         for s in sandboxShake {
             for ev in engine.ingest(s) {

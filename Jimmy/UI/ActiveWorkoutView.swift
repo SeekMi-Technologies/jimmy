@@ -194,10 +194,14 @@ struct ActiveWorkoutView: View {
                 return "Shake head within \(snap.undoRemainingSeconds)s to undo"
             }
             switch snap.phase {
-            case .ready: return "Nod to Start · Shake to Skip"
-            case .active: return "Nod when set is done"
-            case .rest: return "Resting (nod disabled until timer ends)"
-            case .paused: return "Nod to Resume"
+            case .ready: return "Double-Nod to Start · Shake to Skip"
+            case .active:
+                if snap.currentStep?.kind == .timed {
+                    return "Timed set · Auto-completes at 00:00"
+                }
+                return "Double-Nod when set is done"
+            case .rest: return "Resting (double-nod disabled until timer ends)"
+            case .paused: return "Double-Nod to Resume"
             case .idle, .completed: return nil
             }
         }()

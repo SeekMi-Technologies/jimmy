@@ -71,8 +71,12 @@ public struct HeadGestureConfig: Sendable, Equatable {
     public var nodPeakThreshold: Double = 1.35
     /// Maximum cross-axis yaw/roll velocity (rad/s) during a gentle nod pulse.
     public var nodMaxCrossAxis: Double = 1.2
-    /// Biphasic reversal window for a single nod (down then up, or up then down) in seconds.
+    /// Biphasic reversal window for a single nod pulse (down then up, or up then down) in seconds.
     public var nodReversalWindow: Double = 0.55
+    /// Minimum interval between the two pulses of a double nod (blocks single-nod overshoot bounce).
+    public var doubleNodMinInterval: Double = 0.18
+    /// Maximum interval between the two pulses of a double nod (blocks spaced exercise reps).
+    public var doubleNodMaxInterval: Double = 0.95
     /// Minimum yaw (`rz`) angular velocity (rad/s) for a crisp left-right shake pulse (AirPods 4).
     public var shakePeakThreshold: Double = 2.2
     /// Maximum cross-axis pitch (`rx`) velocity (rad/s) during a gentle shake pulse.
@@ -80,13 +84,13 @@ public struct HeadGestureConfig: Sendable, Equatable {
     /// Reversal window for left-right shake in seconds.
     public var shakeReversalWindow: Double = 0.55
     /// Cooldown after emitting a gesture to prevent duplicate fires.
-    public var cooldownSeconds: Double = 0.70
+    public var cooldownSeconds: Double = 0.85
 
     public init() {}
 }
 
 /// Detects two simple, universal AirPods head gestures:
-/// - `.nod` (Yes / Advance): crisp biphasic nod along the personal nod axis (fires immediately).
+/// - `.nod` (Yes / Advance): unified deliberate Double Nod (two crisp biphasic nod pulses within ~0.95s).
 /// - `.shake` (No / Undo / Skip): crisp left-right reversal along the personal shake axis.
 public final class HeadGestureDetector: @unchecked Sendable {
     public var config: HeadGestureConfig
@@ -101,6 +105,8 @@ public final class HeadGestureDetector: @unchecked Sendable {
 
     private var nodPhaseSign: Int = 0
     private var nodPhaseStartTs: Double = -10
+    private var nodPulseTailSign: Int = 0
+    private var firstNodPulseTs: Double = -10
     private var shakePhaseSign: Int = 0
     private var shakePhaseStartTs: Double = -10
 
@@ -121,15 +127,19 @@ public final class HeadGestureDetector: @unchecked Sendable {
         }
     }
 
-    /// Clears any in-flight nod phase without erasing gesture cooldowns.
+    /// Clears any in-flight nod phase or first pulse without erasing gesture cooldowns.
     public func clearPendingNod() {
         nodPhaseSign = 0
         nodPhaseStartTs = -10
+        nodPulseTailSign = 0
+        firstNodPulseTs = -10
     }
 
     public func reset() {
         nodPhaseSign = 0
         nodPhaseStartTs = -10
+        nodPulseTailSign = 0
+        firstNodPulseTs = -10
         shakePhaseSign = 0
         shakePhaseStartTs = -10
         lastEmittedTs = -10
@@ -148,22 +158,33 @@ public final class HeadGestureDetector: @unchecked Sendable {
             if let shakeEvent = detectShake(sample: sample) {
                 lastShakeEmittedTs = ts
                 lastEmittedTs = ts
-                nodPhaseSign = 0
+                clearPendingNod()
                 return shakeEvent
             }
         } else {
             shakePhaseSign = 0
         }
 
-        // 2. Biphasic nod (personal nod axis; rx on AirPods 4), firing immediately without music-bobbing delay.
+        // 2. Unified Double Nod (two biphasic nod pulses within [doubleNodMinInterval, doubleNodMaxInterval]).
         if allowNod && (ts - lastEmittedTs >= config.cooldownSeconds) {
+            if firstNodPulseTs > -9 && (ts - firstNodPulseTs) > config.doubleNodMaxInterval {
+                firstNodPulseTs = -10
+            }
             if detectNodPulse(sample: sample) {
-                lastEmittedTs = ts
-                shakePhaseSign = 0
-                return .nod
+                let elapsed = ts - firstNodPulseTs
+                if firstNodPulseTs > -9 &&
+                    elapsed >= config.doubleNodMinInterval &&
+                    elapsed <= config.doubleNodMaxInterval {
+                    firstNodPulseTs = -10
+                    lastEmittedTs = ts
+                    shakePhaseSign = 0
+                    return .nod
+                } else {
+                    firstNodPulseTs = ts
+                }
             }
         } else {
-            nodPhaseSign = 0
+            clearPendingNod()
         }
 
         return nil
@@ -174,6 +195,16 @@ public final class HeadGestureDetector: @unchecked Sendable {
         let proj = profile.project(sample: sample)
         let rx = proj.nod
         let crossAxis = max(abs(proj.shake), proj.residual)
+
+        // Release tail guard once velocity drops below 45% of threshold or reverses direction.
+        if nodPulseTailSign != 0 {
+            let stillInTail = (nodPulseTailSign > 0 && rx > config.nodPeakThreshold * 0.45) ||
+                (nodPulseTailSign < 0 && rx < -config.nodPeakThreshold * 0.45)
+            if stillInTail {
+                return false
+            }
+            nodPulseTailSign = 0
+        }
 
         if crossAxis > max(config.nodMaxCrossAxis, abs(rx) * 0.60) {
             nodPhaseSign = 0
@@ -194,6 +225,7 @@ public final class HeadGestureDetector: @unchecked Sendable {
             let oppositeThreshold = config.nodPeakThreshold * 0.65
             if (nodPhaseSign == -1 && rx >= oppositeThreshold) ||
                (nodPhaseSign == 1 && rx <= -oppositeThreshold) {
+                nodPulseTailSign = rx > 0 ? 1 : -1
                 nodPhaseSign = 0
                 return true
             }

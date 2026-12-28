@@ -29,13 +29,13 @@ final class HeadGestureDetectorTests: XCTestCase {
         return events
     }
 
-    func testIsolatedSingleNodFiresWhenAllowedAndStaysSilentWhenDisallowed() {
+    func testDoubleNodFiresWhenAllowedAndStaysSilentWhenDisallowed() {
         let detector = HeadGestureDetector()
-        let frames = HeadphoneMotionEngine.buildMockFrames(for: .nod, startTs: 10.0)
+        let frames = HeadphoneMotionEngine.buildMockFrames(for: .doubleNod, startTs: 10.0)
 
         XCTAssertTrue(
             feedFrames(frames, into: detector, allowNod: false, allowShake: false).isEmpty,
-            "Nod must never fire when allowNod is false (e.g. during rest countdown)"
+            "Double nod must never fire when allowNod is false (e.g. during rest or timed sets)"
         )
 
         detector.reset()
@@ -43,65 +43,83 @@ final class HeadGestureDetectorTests: XCTestCase {
         XCTAssertEqual(events, [.nod])
     }
 
-    func testNaturalAirPods4SingleNodPeak145RadPerSecAt50HzTriggersIsolatedNod() {
+    func testSingleNodAndSpacedExerciseRepsDoNotTriggerDoubleNod() {
+        let detector = HeadGestureDetector()
+        let single = HeadphoneMotionEngine.buildMockFrames(for: .nod, startTs: 10.0)
+        XCTAssertTrue(
+            feedFrames(single, into: detector, allowNod: true, allowShake: false).isEmpty,
+            "An accidental single nod during a set must NOT trigger confirmation"
+        )
+
+        // Two single nods spaced 1.5s apart (like two strength reps) exceed doubleNodMaxInterval (0.95s)
+        detector.reset()
+        let rep1 = HeadphoneMotionEngine.buildMockFrames(for: .nod, startTs: 20.0)
+        let rep2 = HeadphoneMotionEngine.buildMockFrames(for: .nod, startTs: 21.5)
+        XCTAssertTrue(
+            feedFrames(rep1 + rep2, into: detector, allowNod: true, allowShake: false).isEmpty,
+            "Spaced exercise reps (> 0.95s apart) must NOT trigger double nod"
+        )
+    }
+
+    func testNaturalAirPods4DoubleNodPeak145RadPerSecAt50HzTriggersOnce() {
         let detector = HeadGestureDetector()
         let dt = 1.0 / 50.0
         var ts = 20.0
         var frames: [IMUSample] = []
 
-        for _ in 0..<10 { frames.append(makeSample(ts: ts)); ts += dt }
-        // Natural AirPods 4 downward nod (~ -1.45 rad/s) then return up (~ +1.15 rad/s)
-        for i in 0..<6 {
-            let v = sin(Double(i + 1) / 7.0 * .pi) * -1.45
-            frames.append(makeSample(ts: ts, rx: v, ry: v * 0.15, rz: v * 0.2))
-            ts += dt
+        for _ in 0..<8 { frames.append(makeSample(ts: ts)); ts += dt }
+        // Two natural AirPods 4 downward nods (~ -1.45 rad/s) then return up (~ +1.15 rad/s)
+        for pulse in 0..<2 {
+            for i in 0..<6 {
+                let v = sin(Double(i + 1) / 7.0 * .pi) * -1.45
+                frames.append(makeSample(ts: ts, rx: v, ry: v * 0.15, rz: v * 0.2))
+                ts += dt
+            }
+            for i in 0..<6 {
+                let v = sin(Double(i + 1) / 7.0 * .pi) * 1.15
+                frames.append(makeSample(ts: ts, rx: v, ry: v * 0.15, rz: v * 0.2))
+                ts += dt
+            }
+            if pulse == 0 {
+                for _ in 0..<5 { frames.append(makeSample(ts: ts)); ts += dt }
+            }
         }
-        for i in 0..<6 {
-            let v = sin(Double(i + 1) / 7.0 * .pi) * 1.15
-            frames.append(makeSample(ts: ts, rx: v, ry: v * 0.15, rz: v * 0.2))
-            ts += dt
-        }
-        // 0.6s trailing stillness
-        for _ in 0..<30 { frames.append(makeSample(ts: ts)); ts += dt }
+        for _ in 0..<15 { frames.append(makeSample(ts: ts)); ts += dt }
 
         let events = feedFrames(frames, into: detector, allowNod: true, allowShake: false)
         XCTAssertEqual(events, [.nod])
     }
 
-    func testBidirectionalNodWorksAndCooldownPreventsDoubleFire() {
+    func testBidirectionalDoubleNodWorksAndCooldownPreventsTripleNodDoubleFire() {
         let detector = HeadGestureDetector()
         let dt = 1.0 / 50.0
         var ts = 30.0
         var frames: [IMUSample] = []
 
-        // Up-first then down nod (opposite sign order) should also trigger cleanly
-        for i in 0..<6 {
-            frames.append(makeSample(ts: ts, rx: sin(Double(i + 1) / 7.0 * .pi) * 1.6))
-            ts += dt
-        }
-        for i in 0..<6 {
-            frames.append(makeSample(ts: ts, rx: sin(Double(i + 1) / 7.0 * .pi) * -1.4))
-            ts += dt
-        }
-        // Immediate bounce within 0.70s cooldown must NOT double-fire
-        for i in 0..<6 {
-            frames.append(makeSample(ts: ts, rx: sin(Double(i + 1) / 7.0 * .pi) * 1.5))
-            ts += dt
-        }
-        for i in 0..<6 {
-            frames.append(makeSample(ts: ts, rx: sin(Double(i + 1) / 7.0 * .pi) * -1.5))
-            ts += dt
+        // Up-first then down double nod, plus an immediate 3rd pulse inside cooldown -> still only 1 event
+        for pulse in 0..<3 {
+            for i in 0..<6 {
+                frames.append(makeSample(ts: ts, rx: sin(Double(i + 1) / 7.0 * .pi) * 1.6))
+                ts += dt
+            }
+            for i in 0..<6 {
+                frames.append(makeSample(ts: ts, rx: sin(Double(i + 1) / 7.0 * .pi) * -1.4))
+                ts += dt
+            }
+            if pulse < 2 {
+                for _ in 0..<5 { frames.append(makeSample(ts: ts)); ts += dt }
+            }
         }
         let events = feedFrames(frames, into: detector, allowNod: true, allowShake: false)
-        XCTAssertEqual(events, [.nod], "Bidirectional nod should fire immediately once and respect cooldown")
+        XCTAssertEqual(events, [.nod], "Bidirectional double nod should fire once and respect cooldown")
     }
 
-    func testConsecutiveNodsAfterCooldownBothFireWithoutMusicBobbingLockout() {
+    func testConsecutiveDoubleNodsAfterCooldownBothFire() {
         let detector = HeadGestureDetector()
-        let nod1 = HeadphoneMotionEngine.buildMockFrames(for: .nod, startTs: 80.0)
-        let nod2 = HeadphoneMotionEngine.buildMockFrames(for: .nod, startTs: 81.5)
-        let events = feedFrames(nod1 + nod2, into: detector, allowNod: true, allowShake: false)
-        XCTAssertEqual(events, [.nod, .nod], "Two distinct nods 1.5s apart must both fire reliably")
+        let dn1 = HeadphoneMotionEngine.buildMockFrames(for: .doubleNod, startTs: 80.0)
+        let dn2 = HeadphoneMotionEngine.buildMockFrames(for: .doubleNod, startTs: 82.0)
+        let events = feedFrames(dn1 + dn2, into: detector, allowNod: true, allowShake: false)
+        XCTAssertEqual(events, [.nod, .nod], "Two distinct double nods spaced 2s apart must both fire")
     }
 
     func testAirPods4RzShakeWithRxCouplingTriggersShakeOnlyWhenAllowed() {

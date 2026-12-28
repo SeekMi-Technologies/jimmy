@@ -3,7 +3,8 @@ import Foundation
 
 public enum MockGestureScript: String, CaseIterable, Sendable {
     case still = "Hold Still (2s)"
-    case nod = "Nod (Yes)"
+    case nod = "Single Nod"
+    case doubleNod = "Double Nod (Yes)"
     case shake = "Shake (No)"
     case musicVibe = "Music Vibe (Bob)"
 }
@@ -233,7 +234,13 @@ public final class HeadphoneMotionEngine: NSObject {
         case .nod:
             appendSamples(count: 8, tag: "nod")
             appendNodPulse(tag: "nod")
-            appendSamples(count: 30, tag: "nod") // 0.60s trailing stillness confirms isolated single-nod
+            appendSamples(count: 24, tag: "nod")
+        case .doubleNod:
+            appendSamples(count: 6, tag: "double_nod")
+            appendNodPulse(tag: "double_nod")
+            appendSamples(count: 5, tag: "double_nod")
+            appendNodPulse(tag: "double_nod")
+            appendSamples(count: 16, tag: "double_nod")
         case .shake:
             appendSamples(count: 8, tag: "shake")
             appendShakePulse(tag: "shake")

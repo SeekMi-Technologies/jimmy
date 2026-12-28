@@ -69,16 +69,15 @@ final class JimmySimulatorE2EUITests: XCTestCase {
         app.buttons["Start Workout"].tap()
         XCTAssertTrue(app.staticTexts["READY"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Weighted Pull-Up"].exists)
-        XCTAssertTrue(app.staticTexts["Nod to Start · Shake to Skip"].exists)
+        XCTAssertTrue(app.staticTexts["Double-Nod to Start · Shake to Skip"].exists)
         saveScreenshot(app: app, name: "04-active-workout-ready")
 
-        // 4. Open Debug sheet on top of ActiveWorkoutView -> trigger 50Hz mock Nod (Yes) -> ACTIVE
+        // 4. Open Debug sheet on top of ActiveWorkoutView -> trigger 50Hz mock Double Nod (Yes) -> ACTIVE
         app.buttons["Debug"].tap()
-        let nodButton = app.buttons["Nod (Yes)"]
-        XCTAssertTrue(nodButton.waitForExistence(timeout: 3))
-        nodButton.tap()
-        // Wait ~1.2s for 50Hz mock nod (0.88s) to stream and confirm isolated nod
-        Thread.sleep(forTimeInterval: 1.5)
+        let doubleNodButton = app.buttons["Double Nod (Yes)"]
+        XCTAssertTrue(doubleNodButton.waitForExistence(timeout: 3))
+        doubleNodButton.tap()
+        Thread.sleep(forTimeInterval: 1.4)
         app.buttons["Done"].tap()
 
         XCTAssertTrue(app.staticTexts["ACTIVE"].waitForExistence(timeout: 3))
@@ -87,12 +86,12 @@ final class JimmySimulatorE2EUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Elapsed")).firstMatch.exists)
         saveScreenshot(app: app, name: "05-active-reps-no-countdown")
 
-        // 5. Wait past 1.5s active guard -> trigger Nod (Yes) -> REST countdown immediately (no music-bobbing delay)
+        // 5. Wait past 1.5s active guard -> trigger Double Nod (Yes) -> REST countdown immediately
         Thread.sleep(forTimeInterval: 1.8)
         app.buttons["Debug"].tap()
-        XCTAssertTrue(nodButton.waitForExistence(timeout: 3))
-        nodButton.tap()
-        Thread.sleep(forTimeInterval: 1.2)
+        XCTAssertTrue(doubleNodButton.waitForExistence(timeout: 3))
+        doubleNodButton.tap()
+        Thread.sleep(forTimeInterval: 1.4)
         app.buttons["Done"].tap()
 
         XCTAssertTrue(app.staticTexts["REST"].waitForExistence(timeout: 3))
@@ -163,11 +162,13 @@ final class JimmySimulatorE2EUITests: XCTestCase {
         waitForExpectations(timeout: 5)
         saveScreenshot(app: app, name: "09-calibration-sandbox-ready")
 
-        // 5. Step 4: Verify live sandbox Nod and Shake
-        nodButton.tap()
+        // 5. Step 4: Verify live sandbox Double Nod and Shake
+        let doubleNodButton = app.buttons["Double Nod"]
+        XCTAssertTrue(doubleNodButton.waitForExistence(timeout: 3))
+        doubleNodButton.tap()
         let badge = app.staticTexts["sandboxFeedbackBadge"]
         XCTAssertTrue(badge.waitForExistence(timeout: 4))
-        XCTAssertTrue(badge.label.contains("NOD"))
+        XCTAssertTrue(badge.label.contains("DOUBLE NOD"))
 
         Thread.sleep(forTimeInterval: 1.0)
         shakeButton.tap()

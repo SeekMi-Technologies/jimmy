@@ -172,7 +172,7 @@ public struct GestureCalibrationView: View {
     private var sandboxBadge: some View {
         switch sandboxFeedback {
         case .nodDetected:
-            Label("NOD ✓ (Yes)", systemImage: "checkmark.circle.fill")
+            Label("DOUBLE NOD ✓ (Yes)", systemImage: "checkmark.circle.fill")
                 .font(.subheadline.weight(.bold))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 14)
@@ -309,6 +309,12 @@ public struct GestureCalibrationView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
 
+                Button("Double Nod") {
+                    coordinator.motionEngine.runMockScript(.doubleNod)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
                 Button("Shake") {
                     coordinator.motionEngine.runMockScript(.shake)
                 }
@@ -361,7 +367,7 @@ public struct GestureCalibrationView: View {
         case .shake:
             return "Shake your head left and right 3 times naturally."
         case .sandbox:
-            return "Try nodding (Yes) or shaking (No) — your coach follows live."
+            return "Try double-nodding (Yes) or shaking (No) — your coach follows live."
         case .failed(let reason):
             return reason
         }

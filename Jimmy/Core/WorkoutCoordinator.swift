@@ -439,7 +439,10 @@ public final class WorkoutCoordinator {
             allowShake = true
         case .active:
             allowShake = false
-            if needsActiveSetGuard {
+            if snap.currentStep?.kind == .timed {
+                // Timed sets auto-complete on countdown; disable nod so head motion cannot cut them short.
+                allowNod = false
+            } else if needsActiveSetGuard {
                 if activeSetStartSampleTs == nil {
                     activeSetStartSampleTs = sample.ts
                 }
@@ -486,10 +489,10 @@ public final class WorkoutCoordinator {
 
         switch gesture {
         case .nod:
-            appendLog("Gesture detected: Nod")
+            appendLog("Gesture detected: Double Nod")
             switch snap.phase {
             case .ready, .paused, .active:
-                _ = handlePrimaryAdvance(source: "Nod")
+                _ = handlePrimaryAdvance(source: "DoubleNod")
             default:
                 break
             }
@@ -608,18 +611,33 @@ public final class WorkoutCoordinator {
     }
 
     private func refreshSnapshot(forceLiveActivity: Bool = false) {
-        snapshot = stateMachine.snapshot(now: Date())
         let now = Date()
-        if forceLiveActivity || now.timeIntervalSince(lastLiveActivityUpdate) >= 5.0 {
+        snapshot = stateMachine.snapshot(now: now)
+        // Push Live Activity updates only on actual state transitions; Dynamic Island renders
+        // countdown / extra-rest clocks natively at 60fps via timerInterval without polling spam.
+        if forceLiveActivity {
             lastLiveActivityUpdate = now
-            liveActivity.update(with: makeContentState())
+            liveActivity.update(with: makeContentState(now: now))
         }
     }
 
-    private func makeContentState() -> JimmyActivityAttributes.ContentState {
+    private func makeContentState(now: Date = Date()) -> JimmyActivityAttributes.ContentState {
         let step = snapshot.currentStep
         let showsCountdown = snapshot.phase == .rest
             || (snapshot.phase == .active && step?.kind == .timed)
+
+        let timerStart: Date?
+        let timerEnd: Date?
+        if showsCountdown && snapshot.remainingSeconds > 0 {
+            timerStart = now
+            timerEnd = now.addingTimeInterval(TimeInterval(snapshot.remainingSeconds))
+        } else if snapshot.phase == .ready && snapshot.isExtraRestActive {
+            timerStart = now.addingTimeInterval(-TimeInterval(snapshot.extraRestSeconds))
+            timerEnd = nil
+        } else {
+            timerStart = nil
+            timerEnd = nil
+        }
 
         return JimmyActivityAttributes.ContentState(
             exerciseName: step?.exerciseName ?? "Jimmy",
@@ -628,6 +646,8 @@ public final class WorkoutCoordinator {
             phase: snapshot.phase,
             countdownSeconds: showsCountdown ? snapshot.remainingSeconds : 0,
             extraRestSeconds: snapshot.extraRestSeconds,
+            timerStartDate: timerStart,
+            timerEndDate: timerEnd,
             pauseReason: snapshot.pauseReason,
             isResponseWindowOpen: snapshot.phase == .ready || snapshot.phase == .paused
         )
