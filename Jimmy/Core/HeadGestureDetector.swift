@@ -82,6 +82,8 @@ public struct HeadGestureConfig: Sendable, Equatable {
     public var shakeReversalWindow: Double = 0.55
     /// Cooldown after emitting a gesture to prevent duplicate fires.
     public var cooldownSeconds: Double = 0.65
+    /// Confirmation silence after a 2nd nod pulse to verify it is a deliberate double-nod rather than continuous rhythmic head-bobbing.
+    public var doubleNodConfirmSilence: Double = 0.55
     /// If >= this many nod-like pulses occur in the lookback window, treat as music-vibe head bobbing and suppress.
     public var vibeLookbackSeconds: Double = 3.0
     public var vibePulseSuppressThreshold: Int = 3
@@ -100,6 +102,7 @@ public final class HeadGestureDetector: @unchecked Sendable {
     private var shakePhaseStartTs: Double = -10
 
     private var recentNodPulseTimestamps: [Double] = []
+    private var pendingDoubleNodTs: Double?
     private var lastEmittedTs: Double = -10
     private var lastShakeEmittedTs: Double = -10
 
@@ -113,6 +116,7 @@ public final class HeadGestureDetector: @unchecked Sendable {
         shakePhaseSign = 0
         shakePhaseStartTs = -10
         recentNodPulseTimestamps.removeAll()
+        pendingDoubleNodTs = nil
         lastEmittedTs = -10
         lastShakeEmittedTs = -10
     }
@@ -126,12 +130,17 @@ public final class HeadGestureDetector: @unchecked Sendable {
         let ts = sample.ts
         recentNodPulseTimestamps.removeAll { ts - $0 > config.vibeLookbackSeconds }
 
+        if !isActiveSet {
+            pendingDoubleNodTs = nil
+        }
+
         // 1. Detect shake (left-right yaw reversal) when in response window or 3s undo window.
         if (isResponseWindowOpen || isUndoWindowOpen) && (ts - lastShakeEmittedTs >= config.cooldownSeconds) {
             if let shakeEvent = detectShake(sample: sample) {
                 lastShakeEmittedTs = ts
                 lastEmittedTs = ts
                 nodPhaseSign = 0
+                pendingDoubleNodTs = nil
                 return shakeEvent
             }
         } else {
@@ -139,45 +148,57 @@ public final class HeadGestureDetector: @unchecked Sendable {
         }
 
         // 2. Detect nod pulse (biphasic pitch velocity reversal).
-        guard detectNodPulse(sample: sample) else {
-            return nil
-        }
-
-        // Prevent counting a single nod twice within 180ms.
-        if let lastPulse = recentNodPulseTimestamps.last, (ts - lastPulse) < config.doubleNodMinGap {
-            return nil
-        }
-
-        let priorPulses = recentNodPulseTimestamps
-        recentNodPulseTimestamps.append(ts)
-
-        // Reject continuous rhythmic head-bobbing (music vibe): 3+ pulses in 3s window.
-        if priorPulses.count >= config.vibePulseSuppressThreshold {
-            return nil
-        }
-
-        guard ts - lastEmittedTs >= config.cooldownSeconds else {
-            return nil
-        }
-
-        // 3. In active set: require a deliberate double-nod within 1.0s (and not continuous vibe).
-        if isActiveSet {
-            if let prev = priorPulses.last {
-                let gap = ts - prev
-                if gap >= config.doubleNodMinGap && gap <= config.doubleNodMaxGap && priorPulses.count == 1 {
-                    lastEmittedTs = ts
-                    recentNodPulseTimestamps.removeAll()
-                    return .doubleNod
-                }
+        if detectNodPulse(sample: sample) {
+            // Prevent counting a single nod twice within 180ms.
+            if let lastPulse = recentNodPulseTimestamps.last, (ts - lastPulse) < config.doubleNodMinGap {
+                return nil
             }
+
+            let priorPulses = recentNodPulseTimestamps
+            recentNodPulseTimestamps.append(ts)
+
+            // A 3rd pulse while a double-nod is pending indicates continuous music-vibe bobbing -> cancel.
+            if pendingDoubleNodTs != nil {
+                pendingDoubleNodTs = nil
+                return nil
+            }
+
+            // Reject continuous rhythmic head-bobbing (music vibe): 3+ pulses in 3s window.
+            if priorPulses.count >= config.vibePulseSuppressThreshold {
+                return nil
+            }
+
+            guard ts - lastEmittedTs >= config.cooldownSeconds else {
+                return nil
+            }
+
+            // 3. In active set: arm a pending double-nod and confirm after brief stillness so music vibe cannot trigger on bob #2.
+            if isActiveSet {
+                if let prev = priorPulses.last {
+                    let gap = ts - prev
+                    if gap >= config.doubleNodMinGap && gap <= config.doubleNodMaxGap && priorPulses.count == 1 {
+                        pendingDoubleNodTs = ts
+                    }
+                }
+                return nil
+            }
+
+            // 4. Outside active set: single nod is ONLY valid inside an explicit response window.
+            if isResponseWindowOpen {
+                lastEmittedTs = ts
+                recentNodPulseTimestamps.removeAll()
+                return .singleNod
+            }
+
             return nil
         }
 
-        // 4. Outside active set: single nod is ONLY valid inside an explicit response window.
-        if isResponseWindowOpen {
+        // Confirm pending double-nod once no 3rd pulse follows within doubleNodConfirmSilence.
+        if isActiveSet, let armedTs = pendingDoubleNodTs, (ts - armedTs) >= config.doubleNodConfirmSilence {
+            pendingDoubleNodTs = nil
             lastEmittedTs = ts
             recentNodPulseTimestamps.removeAll()
-            return .singleNod
+            return .doubleNod
         }
 
         return nil

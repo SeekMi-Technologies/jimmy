@@ -89,5 +89,20 @@ final class HeadGestureDetectorTests: XCTestCase {
             }
         }
         XCTAssertTrue(restEvents.isEmpty)
+
+        // During an active set -> continuous rhythmic bobbing must NOT complete the set
+        detector.reset()
+        var activeEvents: [HeadGestureEvent] = []
+        for frame in frames {
+            if let event = detector.process(
+                sample: frame,
+                isResponseWindowOpen: false,
+                isActiveSet: true,
+                isUndoWindowOpen: false
+            ) {
+                activeEvents.append(event)
+            }
+        }
+        XCTAssertTrue(activeEvents.isEmpty)
     }
 }

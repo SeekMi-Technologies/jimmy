@@ -199,7 +199,7 @@ public final class HeadphoneMotionEngine: NSObject {
             appendNodPulse(label: "nod")
             appendSamples(count: 14, label: "nod") // ~0.23s gap
             appendNodPulse(label: "nod")
-            appendSamples(count: 15, label: "nod")
+            appendSamples(count: 42, label: "nod") // ~0.70s trailing stillness to confirm double-nod
         case .shake:
             appendSamples(count: 10, label: "shake")
             appendShakePulse(label: "shake")
