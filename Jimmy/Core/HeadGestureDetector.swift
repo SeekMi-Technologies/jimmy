@@ -84,6 +84,10 @@ public struct HeadGestureConfig: Sendable, Equatable {
     public var cooldownSeconds: Double = 0.65
     /// Confirmation silence after a 2nd nod pulse to verify it is a deliberate double-nod rather than continuous rhythmic head-bobbing.
     public var doubleNodConfirmSilence: Double = 0.55
+    /// Brief settle period after the 2nd nod's return swing before enforcing multi-axis stillness.
+    public var doubleNodSettleSeconds: Double = 0.18
+    /// Maximum angular velocity (rad/s) on any axis allowed during double-nod confirmation stillness.
+    public var doubleNodStillnessMaxRate: Double = 1.8
     /// If >= this many nod-like pulses occur in the lookback window, treat as music-vibe head bobbing and suppress.
     public var vibeLookbackSeconds: Double = 3.0
     public var vibePulseSuppressThreshold: Int = 3
@@ -193,17 +197,28 @@ public final class HeadGestureDetector: @unchecked Sendable {
             return nil
         }
 
-        // Confirm pending double-nod once no 3rd pulse follows within doubleNodConfirmSilence.
-        if isActiveSet, let armedTs = pendingDoubleNodTs, (ts - armedTs) >= config.doubleNodConfirmSilence {
-            pendingDoubleNodTs = nil
-            lastEmittedTs = ts
-            recentNodPulseTimestamps.removeAll()
-            return .doubleNod
+        // Confirm pending double-nod once head settles still without a 3rd pulse or continued swaying.
+        if isActiveSet, let armedTs = pendingDoubleNodTs {
+            let elapsed = ts - armedTs
+            let peakMotion = max(abs(sample.rx), max(abs(sample.ry), abs(sample.rz)))
+            if elapsed >= config.doubleNodSettleSeconds && peakMotion > config.doubleNodStillnessMaxRate {
+                pendingDoubleNodTs = nil
+                return nil
+            }
+            if elapsed >= config.doubleNodConfirmSilence {
+                pendingDoubleNodTs = nil
+                lastEmittedTs = ts
+                recentNodPulseTimestamps.removeAll()
+                return .doubleNod
+            }
         }
 
         return nil
     }
 
+    /// Detects one complete directional nod cycle: pitch DOWN (`rx <= -nodPeakThreshold`)
+    /// followed by return UP (`rx >= nodPeakThreshold * 0.72`). Directional detection ensures
+    /// a deliberate double-nod (DOWN1 -> UP1 -> DOWN2 -> UP2) counts as 2 pulses rather than 3.
     private func detectNodPulse(sample: IMUSample) -> Bool {
         let ts = sample.ts
         let rx = sample.rx
@@ -219,15 +234,14 @@ public final class HeadGestureDetector: @unchecked Sendable {
         }
 
         if nodPhaseSign == 0 {
-            if abs(rx) >= config.nodPeakThreshold {
-                nodPhaseSign = rx > 0 ? 1 : -1
+            if rx <= -config.nodPeakThreshold {
+                nodPhaseSign = -1
                 nodPhaseStartTs = ts
             }
             return false
         } else {
             let oppositeThreshold = config.nodPeakThreshold * 0.72
-            if (nodPhaseSign == 1 && rx <= -oppositeThreshold) ||
-               (nodPhaseSign == -1 && rx >= oppositeThreshold) {
+            if rx >= oppositeThreshold {
                 nodPhaseSign = 0
                 return true
             }

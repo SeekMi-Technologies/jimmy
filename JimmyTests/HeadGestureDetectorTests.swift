@@ -158,8 +158,8 @@ final class HeadGestureDetectorTests: XCTestCase {
         for beat in 0..<6 {
             let beatStart = t
             let isWindowOpen = beat >= 4
-            for step in 0..<40 { // 40 frames @ 60Hz = 0.667s (90 BPM)
-                let rotX: Double = step < 6 ? 2.4 : (step < 12 ? -1.4 : 0.0)
+            for step in 0..<40 { // 40 frames @ 60Hz = 0.667s (90 BPM), DOWN (-rx) then UP (+rx)
+                let rotX: Double = step < 6 ? -2.4 : (step < 12 ? 1.4 : 0.0)
                 let sample = IMUSample(
                     ts: beatStart + Double(step) * dt,
                     pitch: 0, roll: 0, yaw: 0,
