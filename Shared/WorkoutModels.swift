@@ -141,6 +141,7 @@ public struct ExerciseBlock: Identifiable, Codable, Sendable, Equatable {
                 }
                 steps.append(
                     WorkoutStep(
+                        blockID: block.id,
                         exerciseName: block.exerciseName,
                         imuLabel: block.imuLabel,
                         setIndex: setNumber,
@@ -196,6 +197,7 @@ public struct WorkoutPlan: Identifiable, Codable, Sendable, Equatable {
 
 public struct WorkoutStep: Identifiable, Codable, Sendable, Equatable {
     public let id: UUID
+    public let blockID: UUID
     public let exerciseName: String
     public let imuLabel: String
     public let setIndex: Int
@@ -209,6 +211,7 @@ public struct WorkoutStep: Identifiable, Codable, Sendable, Equatable {
 
     public init(
         id: UUID = UUID(),
+        blockID: UUID = UUID(),
         exerciseName: String,
         imuLabel: String,
         setIndex: Int,
@@ -221,6 +224,7 @@ public struct WorkoutStep: Identifiable, Codable, Sendable, Equatable {
         symbolName: String = "figure.strengthtraining.traditional"
     ) {
         self.id = id
+        self.blockID = blockID
         self.exerciseName = exerciseName
         self.imuLabel = imuLabel
         self.setIndex = setIndex

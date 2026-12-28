@@ -159,7 +159,8 @@ public final class WorkoutStateMachine: @unchecked Sendable {
 
         clearUndo()
         let skippedName = current.exerciseName
-        if let nextIndex = steps[stepIndex...].firstIndex(where: { $0.exerciseName != skippedName }) {
+        let skippedBlockID = current.blockID
+        if let nextIndex = steps[stepIndex...].firstIndex(where: { $0.blockID != skippedBlockID }) {
             stepIndex = nextIndex
             phase = .ready
             phaseStartedAt = now
