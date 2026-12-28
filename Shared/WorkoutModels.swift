@@ -3,18 +3,81 @@ import Foundation
 public enum ExerciseKind: String, Codable, Sendable, CaseIterable {
     case timed
     case reps
+
+    public var displayTitle: String {
+        switch self {
+        case .reps: return "Reps"
+        case .timed: return "Timed"
+        }
+    }
+}
+
+public struct ExerciseTemplate: Identifiable, Codable, Sendable, Equatable {
+    public let id: String
+    public let name: String
+    public let imuLabel: String
+    public let group: String
+    public let equipment: String
+    public let defaultKind: ExerciseKind
+    public let defaultTarget: Int
+    public let defaultRestSeconds: Int
+    public let symbolName: String
+    public let supportsLoad: Bool
+
+    public init(
+        id: String,
+        name: String,
+        imuLabel: String,
+        group: String,
+        equipment: String = "body only",
+        defaultKind: ExerciseKind = .reps,
+        defaultTarget: Int = 10,
+        defaultRestSeconds: Int = 90,
+        symbolName: String = "figure.strengthtraining.traditional",
+        supportsLoad: Bool = true
+    ) {
+        self.id = id
+        self.name = name
+        self.imuLabel = imuLabel
+        self.group = group
+        self.equipment = equipment
+        self.defaultKind = defaultKind
+        self.defaultTarget = max(1, defaultTarget)
+        self.defaultRestSeconds = max(0, defaultRestSeconds)
+        self.symbolName = symbolName
+        self.supportsLoad = supportsLoad
+    }
+
+    public func makeBlock(
+        sets: Int = 3,
+        loadKg: Double? = nil
+    ) -> ExerciseBlock {
+        ExerciseBlock(
+            exerciseName: name,
+            imuLabel: imuLabel,
+            sets: sets,
+            kind: defaultKind,
+            targetDuration: defaultKind == .timed ? defaultTarget : nil,
+            targetReps: defaultKind == .reps ? defaultTarget : nil,
+            loadKg: loadKg,
+            restSeconds: defaultRestSeconds,
+            symbolName: symbolName
+        )
+    }
 }
 
 public struct ExerciseBlock: Identifiable, Codable, Sendable, Equatable {
     public let id: UUID
-    public let exerciseName: String
-    public let imuLabel: String
-    public let sets: Int
-    public let kind: ExerciseKind
-    public let targetDuration: Int?
-    public let targetReps: Int?
-    public let restSeconds: Int
-    public let transitionRestSeconds: Int
+    public var exerciseName: String
+    public var imuLabel: String
+    public var sets: Int
+    public var kind: ExerciseKind
+    public var targetDuration: Int?
+    public var targetReps: Int?
+    public var loadKg: Double?
+    public var restSeconds: Int
+    public var transitionRestSeconds: Int
+    public var symbolName: String
 
     public init(
         id: UUID = UUID(),
@@ -24,8 +87,10 @@ public struct ExerciseBlock: Identifiable, Codable, Sendable, Equatable {
         kind: ExerciseKind,
         targetDuration: Int? = nil,
         targetReps: Int? = nil,
+        loadKg: Double? = nil,
         restSeconds: Int,
-        transitionRestSeconds: Int? = nil
+        transitionRestSeconds: Int? = nil,
+        symbolName: String = "figure.strengthtraining.traditional"
     ) {
         self.id = id
         self.exerciseName = exerciseName
@@ -34,8 +99,30 @@ public struct ExerciseBlock: Identifiable, Codable, Sendable, Equatable {
         self.kind = kind
         self.targetDuration = targetDuration
         self.targetReps = targetReps
+        self.loadKg = loadKg.flatMap { $0 > 0 ? $0 : nil }
         self.restSeconds = max(0, restSeconds)
         self.transitionRestSeconds = max(0, transitionRestSeconds ?? restSeconds)
+        self.symbolName = symbolName
+    }
+
+    public var summaryText: String {
+        let target: String
+        switch kind {
+        case .reps:
+            target = "\(targetReps ?? 10) reps"
+        case .timed:
+            target = "\(targetDuration ?? 60)s"
+        }
+        let loadPart: String
+        if let loadKg, loadKg > 0 {
+            let formatted = loadKg.truncatingRemainder(dividingBy: 1) == 0
+                ? String(format: "%.0f", loadKg)
+                : String(format: "%.1f", loadKg)
+            loadPart = " · +\(formatted) kg"
+        } else {
+            loadPart = ""
+        }
+        return "\(sets) × \(target)\(loadPart) · Rest \(restSeconds)s"
     }
 
     public static func expand(_ blocks: [ExerciseBlock]) -> [WorkoutStep] {
@@ -61,12 +148,49 @@ public struct ExerciseBlock: Identifiable, Codable, Sendable, Equatable {
                         kind: block.kind,
                         targetDuration: block.targetDuration,
                         targetReps: block.targetReps,
-                        restSeconds: stepRest
+                        loadKg: block.loadKg,
+                        restSeconds: stepRest,
+                        symbolName: block.symbolName
                     )
                 )
             }
         }
         return steps
+    }
+}
+
+public struct WorkoutPlan: Identifiable, Codable, Sendable, Equatable {
+    public let id: UUID
+    public var name: String
+    public var blocks: [ExerciseBlock]
+    public let createdAt: Date
+    public var updatedAt: Date
+
+    public init(
+        id: UUID = UUID(),
+        name: String,
+        blocks: [ExerciseBlock],
+        createdAt: Date = Date(),
+        updatedAt: Date = Date()
+    ) {
+        self.id = id
+        self.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.blocks = blocks
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+
+    public var totalSets: Int {
+        blocks.reduce(0) { $0 + $1.sets }
+    }
+
+    public var estimatedMinutes: Int {
+        let totalSeconds = blocks.reduce(0) { acc, block in
+            let activePerSet = block.kind == .timed ? (block.targetDuration ?? 60) : 40
+            let restTotal = max(0, block.sets - 1) * block.restSeconds + block.transitionRestSeconds
+            return acc + block.sets * activePerSet + restTotal
+        }
+        return max(1, Int((Double(totalSeconds) / 60.0).rounded()))
     }
 }
 
@@ -79,7 +203,9 @@ public struct WorkoutStep: Identifiable, Codable, Sendable, Equatable {
     public let kind: ExerciseKind
     public let targetDuration: Int?
     public let targetReps: Int?
+    public let loadKg: Double?
     public let restSeconds: Int
+    public let symbolName: String
 
     public init(
         id: UUID = UUID(),
@@ -90,7 +216,9 @@ public struct WorkoutStep: Identifiable, Codable, Sendable, Equatable {
         kind: ExerciseKind,
         targetDuration: Int? = nil,
         targetReps: Int? = nil,
-        restSeconds: Int
+        loadKg: Double? = nil,
+        restSeconds: Int,
+        symbolName: String = "figure.strengthtraining.traditional"
     ) {
         self.id = id
         self.exerciseName = exerciseName
@@ -100,11 +228,78 @@ public struct WorkoutStep: Identifiable, Codable, Sendable, Equatable {
         self.kind = kind
         self.targetDuration = targetDuration
         self.targetReps = targetReps
+        self.loadKg = loadKg
         self.restSeconds = restSeconds
+        self.symbolName = symbolName
     }
 
     public var setBadge: String {
-        "\(setIndex)/\(totalSets)"
+        "Set \(setIndex)/\(totalSets)"
+    }
+
+    public var targetBadge: String {
+        var parts: [String] = []
+        switch kind {
+        case .reps:
+            if let reps = targetReps {
+                parts.append("\(reps) reps")
+            }
+        case .timed:
+            if let dur = targetDuration {
+                parts.append("\(dur)s")
+            }
+        }
+        if let loadKg, loadKg > 0 {
+            let formatted = loadKg.truncatingRemainder(dividingBy: 1) == 0
+                ? String(format: "%.0f", loadKg)
+                : String(format: "%.1f", loadKg)
+            parts.append("+\(formatted) kg")
+        }
+        return parts.joined(separator: " · ")
+    }
+}
+
+public struct WorkoutSessionSummary: Identifiable, Codable, Sendable, Equatable {
+    public let id: UUID
+    public let planName: String
+    public let startedAt: Date
+    public let endedAt: Date
+    public let completedSets: Int
+    public let totalSets: Int
+    public let exercises: [String]
+    public let imuSampleCount: Int
+    public let droppedSampleCount: Int
+    public let csvFileName: String?
+    public let jsonlFileName: String?
+
+    public init(
+        id: UUID = UUID(),
+        planName: String,
+        startedAt: Date,
+        endedAt: Date,
+        completedSets: Int,
+        totalSets: Int,
+        exercises: [String],
+        imuSampleCount: Int,
+        droppedSampleCount: Int = 0,
+        csvFileName: String? = nil,
+        jsonlFileName: String? = nil
+    ) {
+        self.id = id
+        self.planName = planName
+        self.startedAt = startedAt
+        self.endedAt = endedAt
+        self.completedSets = completedSets
+        self.totalSets = totalSets
+        self.exercises = exercises
+        self.imuSampleCount = imuSampleCount
+        self.droppedSampleCount = droppedSampleCount
+        self.csvFileName = csvFileName
+        self.jsonlFileName = jsonlFileName
+    }
+
+    public var durationSeconds: Int {
+        max(0, Int(endedAt.timeIntervalSince(startedAt)))
     }
 }
 
@@ -118,12 +313,12 @@ public enum WorkoutPhase: String, Codable, Sendable, Equatable {
 
     public var displayTitle: String {
         switch self {
-        case .idle: return "未开始"
-        case .ready: return "准备开始"
-        case .active: return "训练中"
-        case .rest: return "组间歇"
-        case .paused: return "已暂停"
-        case .completed: return "训练完成"
+        case .idle: return "Idle"
+        case .ready: return "Ready"
+        case .active: return "Active"
+        case .rest: return "Rest"
+        case .paused: return "Paused"
+        case .completed: return "Completed"
         }
     }
 }
@@ -135,50 +330,9 @@ public enum PauseReason: String, Codable, Sendable, Equatable {
 
     public var displayTitle: String {
         switch self {
-        case .headphonesRemoved: return "耳机已摘下"
-        case .audioInterruption: return "音频中断"
-        case .manual: return "手动暂停"
+        case .headphonesRemoved: return "AirPods Removed"
+        case .audioInterruption: return "Audio Interrupted"
+        case .manual: return "Paused"
         }
     }
-}
-
-public enum DemoWorkout {
-    public static let stage1Sample: [ExerciseBlock] = [
-        ExerciseBlock(
-            exerciseName: "肩部热身",
-            imuLabel: "warmup",
-            sets: 1,
-            kind: .timed,
-            targetDuration: 15,
-            restSeconds: 0,
-            transitionRestSeconds: 0
-        ),
-        ExerciseBlock(
-            exerciseName: "跳绳",
-            imuLabel: "jump_rope",
-            sets: 2,
-            kind: .timed,
-            targetDuration: 30,
-            restSeconds: 20,
-            transitionRestSeconds: 30
-        ),
-        ExerciseBlock(
-            exerciseName: "引体向上",
-            imuLabel: "pull_up",
-            sets: 3,
-            kind: .reps,
-            targetReps: 8,
-            restSeconds: 30,
-            transitionRestSeconds: 45
-        ),
-        ExerciseBlock(
-            exerciseName: "俯卧撑",
-            imuLabel: "push_up",
-            sets: 3,
-            kind: .reps,
-            targetReps: 15,
-            restSeconds: 30,
-            transitionRestSeconds: 0
-        )
-    ]
 }
