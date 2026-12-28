@@ -21,6 +21,7 @@
 		683BF9330EFCC0C5FD66AACF /* LiveActivityManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20AEA483C5AEB35EEBFA75A0 /* LiveActivityManager.swift */; };
 		7D517FE68FFF102A0CBB61EB /* WorkoutStateMachine.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF60185FDA45FBC8DEDF188B /* WorkoutStateMachine.swift */; };
 		7F758C6D64B103419A86BADC /* ActiveWorkoutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D76D48DD94068237BE1A4CE /* ActiveWorkoutView.swift */; };
+		82B26BB4CC682454E53F6ED2 /* JimmySimulatorE2EUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 413F03664F7F97F2A88E22A9 /* JimmySimulatorE2EUITests.swift */; };
 		86E1E3B9A239461D61B3B056 /* HistoryAndDebugViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C871D2DAA2D7A225EC0AA8B0 /* HistoryAndDebugViews.swift */; };
 		9A059C6CB479A6DB86151B6F /* CoachVoiceEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA8B1ED1587A24A8933D5658 /* CoachVoiceEngine.swift */; };
 		9B7789EE55BAE94D59A769AA /* WorkoutCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B2787E87E67669290FACD53 /* WorkoutCoordinator.swift */; };
@@ -45,6 +46,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = 903128947CC00D7F6B285224;
 			remoteInfo = JimmyLiveActivity;
+		};
+		609DE3989A4138BCD867FDDA /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = EA944BF290488E21378C747B /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 10D39C8344690A0297A9C4FA;
+			remoteInfo = Jimmy;
 		};
 		FBECF5F0626D33D8158D2F3F /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -78,6 +86,7 @@
 		234962295B6FEE6C62F0690F /* JimmyApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JimmyApp.swift; sourceTree = "<group>"; };
 		3762FAF0935C2276F76AF174 /* WorkoutStores.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutStores.swift; sourceTree = "<group>"; };
 		4036C2FA63C3037117102258 /* WorkoutStateMachineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutStateMachineTests.swift; sourceTree = "<group>"; };
+		413F03664F7F97F2A88E22A9 /* JimmySimulatorE2EUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JimmySimulatorE2EUITests.swift; sourceTree = "<group>"; };
 		50FF68354F36023BD6CCA627 /* PlanViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanViews.swift; sourceTree = "<group>"; };
 		5366FEE241CEE2C74FB1098A /* exercises.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = exercises.json; sourceTree = "<group>"; };
 		5B5AFCBE5A71E39F129D3A25 /* JimmyLiveActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JimmyLiveActivityWidget.swift; sourceTree = "<group>"; };
@@ -85,6 +94,7 @@
 		657E22A47EC05E28D24BBEA7 /* Jimmy.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Jimmy.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		7359677450AFC10F7410A750 /* JimmyIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JimmyIntents.swift; sourceTree = "<group>"; };
 		8ACF35A7E68F629E12CC0A2A /* WorkoutModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutModels.swift; sourceTree = "<group>"; };
+		8C5E9A2BCBABE90F5A3E6293 /* JimmyUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = JimmyUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		8D8012250377AEC954588D88 /* CatalogAndStorageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatalogAndStorageTests.swift; sourceTree = "<group>"; };
 		BDBDF50C065F8B37749C2B1B /* JimmyLiveActivity.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = JimmyLiveActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		BDD7751464CC408C7906E0E4 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -123,6 +133,14 @@
 			path = JimmyTests;
 			sourceTree = "<group>";
 		};
+		35040B585645970D0C24BB23 /* JimmyUITests */ = {
+			isa = PBXGroup;
+			children = (
+				413F03664F7F97F2A88E22A9 /* JimmySimulatorE2EUITests.swift */,
+			);
+			path = JimmyUITests;
+			sourceTree = "<group>";
+		};
 		3D86FB4B6A5F9D1071368DD6 /* Shared */ = {
 			isa = PBXGroup;
 			children = (
@@ -156,6 +174,7 @@
 				A43F66EC36637416B7B55D0A /* Jimmy */,
 				6EA5B6264D1ECBE75F80DB8C /* JimmyLiveActivity */,
 				298A2E3C227735E25D601551 /* JimmyTests */,
+				35040B585645970D0C24BB23 /* JimmyUITests */,
 				3D86FB4B6A5F9D1071368DD6 /* Shared */,
 				85ED0356B75419021E4F82E0 /* Products */,
 			);
@@ -193,6 +212,7 @@
 				657E22A47EC05E28D24BBEA7 /* Jimmy.app */,
 				BDBDF50C065F8B37749C2B1B /* JimmyLiveActivity.appex */,
 				CFF23F3B8D7321B76AD0377A /* JimmyTests.xctest */,
+				8C5E9A2BCBABE90F5A3E6293 /* JimmyUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -277,6 +297,24 @@
 			productReference = BDBDF50C065F8B37749C2B1B /* JimmyLiveActivity.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		D1669DDF9D13DF7DDBE5E030 /* JimmyUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 0085253C3FA80C732787A85B /* Build configuration list for PBXNativeTarget "JimmyUITests" */;
+			buildPhases = (
+				9C8230FD3FC85E4ACDFD715A /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				BBE68AE1D4F6750B0013F529 /* PBXTargetDependency */,
+			);
+			name = JimmyUITests;
+			packageProductDependencies = (
+			);
+			productName = JimmyUITests;
+			productReference = 8C5E9A2BCBABE90F5A3E6293 /* JimmyUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -294,6 +332,10 @@
 					};
 					903128947CC00D7F6B285224 = {
 						ProvisioningStyle = Automatic;
+					};
+					D1669DDF9D13DF7DDBE5E030 = {
+						ProvisioningStyle = Automatic;
+						TestTargetID = 10D39C8344690A0297A9C4FA;
 					};
 				};
 			};
@@ -314,6 +356,7 @@
 				10D39C8344690A0297A9C4FA /* Jimmy */,
 				903128947CC00D7F6B285224 /* JimmyLiveActivity */,
 				7BC77D8892219E99549CA4BD /* JimmyTests */,
+				D1669DDF9D13DF7DDBE5E030 /* JimmyUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -378,6 +421,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		9C8230FD3FC85E4ACDFD715A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				82B26BB4CC682454E53F6ED2 /* JimmySimulatorE2EUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -390,6 +441,11 @@
 			isa = PBXTargetDependency;
 			target = 903128947CC00D7F6B285224 /* JimmyLiveActivity */;
 			targetProxy = 53F42A7079ECF697E20C7627 /* PBXContainerItemProxy */;
+		};
+		BBE68AE1D4F6750B0013F529 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 10D39C8344690A0297A9C4FA /* Jimmy */;
+			targetProxy = 609DE3989A4138BCD867FDDA /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -413,6 +469,24 @@
 			};
 			name = Release;
 		};
+		62CFEE1EF1AD7CC85397916B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.seekmi.jimmy.uitests;
+				SDKROOT = iphoneos;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Jimmy;
+			};
+			name = Release;
+		};
 		8AED37E7CCAA73A585481CAF /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -429,6 +503,24 @@
 				SDKROOT = iphoneos;
 				SWIFT_STRICT_CONCURRENCY = complete;
 				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		8BECA107F7CA7F36171B1905 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.seekmi.jimmy.uitests;
+				SDKROOT = iphoneos;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Jimmy;
 			};
 			name = Debug;
 		};
@@ -638,6 +730,15 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		0085253C3FA80C732787A85B /* Build configuration list for PBXNativeTarget "JimmyUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				8BECA107F7CA7F36171B1905 /* Debug */,
+				62CFEE1EF1AD7CC85397916B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
 		18F8EF933BDE525148655E90 /* Build configuration list for PBXNativeTarget "JimmyTests" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
