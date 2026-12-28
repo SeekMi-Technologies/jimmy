@@ -54,7 +54,8 @@ public final class IMURecorder: @unchecked Sendable {
             let formatter = DateFormatter()
             formatter.dateFormat = "yyyyMMdd_HHmmss"
             let stamp = formatter.string(from: Date())
-            let base = "jimmy_\(tag)_\(stamp)"
+            let uniqueSuffix = UUID().uuidString.prefix(8).lowercased()
+            let base = "jimmy_\(tag)_\(stamp)_\(uniqueSuffix)"
 
             let csvURL = directory.appendingPathComponent("\(base).csv")
             let jsonlURL = directory.appendingPathComponent("\(base).jsonl")
