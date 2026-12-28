@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import Jimmy
 
@@ -121,5 +122,46 @@ final class WorkoutCoordinatorE2ETests: XCTestCase {
 
         let jsonlLines = try String(contentsOf: files.jsonlURL, encoding: .utf8).split(separator: "\n")
         XCTAssertEqual(jsonlLines.count, files.sampleCount)
+    }
+
+    /// Regression test for Swift 6 `@MainActor` isolation crashes on real iPhone hardware:
+    /// both CoreAudio's `AVAudioSourceNode` render block and CoreMotion's `DeviceMotionHandler`
+    /// are invoked on background threads and must NOT assert MainActor queue isolation.
+    func testBackgroundThreadAudioRenderAndMotionHandlerDoNotCrashMainActorAssertion() async throws {
+        let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1)!
+        let engine = AVAudioEngine()
+        let sourceNode = AudioKeepAliveEngine.makeSilentSourceNode(format: format)
+        engine.attach(sourceNode)
+        engine.connect(sourceNode, to: engine.mainMixerNode, format: format)
+        try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 512)
+        try engine.start()
+
+        let renderedSilence: Bool = try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInteractive).async {
+                do {
+                    guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 256) else {
+                        continuation.resume(returning: false)
+                        return
+                    }
+                    let status = try engine.renderOffline(256, to: buffer)
+                    let channel = buffer.floatChannelData?[0]
+                    let allZero = (0..<Int(buffer.frameLength)).allSatisfy { channel?[$0] == 0 }
+                    continuation.resume(returning: status == .success && allZero)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+        engine.stop()
+        XCTAssertTrue(renderedSilence)
+
+        let motionEngine = HeadphoneMotionEngine()
+        let handler = HeadphoneMotionEngine.makeDeviceMotionHandler(owner: motionEngine)
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global(qos: .userInteractive).async {
+                handler(nil, nil)
+                continuation.resume()
+            }
+        }
     }
 }

@@ -52,44 +52,62 @@ public final class HeadphoneMotionEngine: NSObject {
         sampleCounter = 0
         lastRateCheckTime = ProcessInfo.processInfo.systemUptime
 
-        motionManager.startDeviceMotionUpdates(to: motionQueue) { [weak self] motion, error in
+        let handler = Self.makeDeviceMotionHandler(owner: self)
+        motionManager.startDeviceMotionUpdates(to: motionQueue, withHandler: handler)
+        isStreaming = true
+        onLog?("CMHeadphoneMotionManager streaming started")
+    }
+
+    /// Created in a `nonisolated` context so Swift 6 does not insert a `@MainActor`
+    /// queue assertion when CoreMotion invokes the handler on `motionQueue`.
+    nonisolated static func makeDeviceMotionHandler(
+        owner: HeadphoneMotionEngine
+    ) -> CMHeadphoneMotionManager.DeviceMotionHandler {
+        { [weak owner] motion, error in
             if let error {
-                Task { @MainActor [weak self] in
-                    self?.onLog?("Headphone motion error: \(error.localizedDescription)")
+                let message = error.localizedDescription
+                Task { @MainActor [weak owner] in
+                    owner?.onLog?("Headphone motion error: \(message)")
                 }
                 return
             }
             guard let motion else { return }
             let ts = motion.timestamp
-            let attitude = motion.attitude
-            let rot = motion.rotationRate
-            let grav = motion.gravity
-            let acc = motion.userAcceleration
+            let pitch = motion.attitude.pitch
+            let roll = motion.attitude.roll
+            let yaw = motion.attitude.yaw
+            let rx = motion.rotationRate.x
+            let ry = motion.rotationRate.y
+            let rz = motion.rotationRate.z
+            let gx = motion.gravity.x
+            let gy = motion.gravity.y
+            let gz = motion.gravity.z
+            let ax = motion.userAcceleration.x
+            let ay = motion.userAcceleration.y
+            let az = motion.userAcceleration.z
 
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                let label = self.currentLabelProvider?() ?? "idle"
+            Task { @MainActor [weak owner] in
+                guard let owner else { return }
+                let label = owner.currentLabelProvider?() ?? "idle"
                 let sample = IMUSample(
                     ts: ts,
-                    pitch: attitude.pitch,
-                    roll: attitude.roll,
-                    yaw: attitude.yaw,
-                    rx: rot.x,
-                    ry: rot.y,
-                    rz: rot.z,
-                    gx: grav.x,
-                    gy: grav.y,
-                    gz: grav.z,
-                    ax: acc.x,
-                    ay: acc.y,
-                    az: acc.z,
+                    pitch: pitch,
+                    roll: roll,
+                    yaw: yaw,
+                    rx: rx,
+                    ry: ry,
+                    rz: rz,
+                    gx: gx,
+                    gy: gy,
+                    gz: gz,
+                    ax: ax,
+                    ay: ay,
+                    az: az,
                     label: label
                 )
-                self.recordRateAndEmit(sample)
+                owner.recordRateAndEmit(sample)
             }
         }
-        isStreaming = true
-        onLog?("CMHeadphoneMotionManager streaming started")
     }
 
     public func stop() {

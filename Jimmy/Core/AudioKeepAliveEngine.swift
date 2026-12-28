@@ -180,15 +180,7 @@ public final class AudioKeepAliveEngine: NSObject {
         guard !isEngineConfigured else { return }
         let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1)!
 
-        let sourceNode = AVAudioSourceNode(format: format) { _, _, frameCount, audioBufferList -> OSStatus in
-            let ablPointer = UnsafeMutableAudioBufferListPointer(audioBufferList)
-            for buffer in ablPointer {
-                if let data = buffer.mData {
-                    memset(data, 0, Int(frameCount) * MemoryLayout<Float>.size)
-                }
-            }
-            return noErr
-        }
+        let sourceNode = Self.makeSilentSourceNode(format: format)
         silentSourceNode = sourceNode
 
         engine.attach(sourceNode)
@@ -197,6 +189,22 @@ public final class AudioKeepAliveEngine: NSObject {
         engine.connect(chimePlayer, to: engine.mainMixerNode, format: format)
         engine.prepare()
         isEngineConfigured = true
+    }
+
+    /// Created in a `nonisolated` context so Swift 6 does not insert a `@MainActor`
+    /// queue assertion into the real-time CoreAudio render block.
+    nonisolated static func makeSilentSourceNode(format: AVAudioFormat) -> AVAudioSourceNode {
+        AVAudioSourceNode(format: format) { _, _, frameCount, audioBufferList -> OSStatus in
+            let ablPointer = UnsafeMutableAudioBufferListPointer(audioBufferList)
+            let expectedBytes = Int(frameCount) * MemoryLayout<Float>.size
+            for buffer in ablPointer {
+                if let data = buffer.mData {
+                    let byteCount = buffer.mDataByteSize > 0 ? min(Int(buffer.mDataByteSize), expectedBytes) : expectedBytes
+                    memset(data, 0, byteCount)
+                }
+            }
+            return noErr
+        }
     }
 
     private func makeChimeBuffer(kind: ChimeKind) -> AVAudioPCMBuffer? {
