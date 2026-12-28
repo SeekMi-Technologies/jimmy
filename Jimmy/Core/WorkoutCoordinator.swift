@@ -182,7 +182,8 @@ public final class WorkoutCoordinator {
 
         let existingNames = Set(plans.map(\.name))
         for t in templates where !existingNames.contains(t.name) {
-            let match = catalog.search(query: t.query, group: nil).first
+            let match = catalog.allExercises.first(where: { $0.imuLabel == t.fallbackLabel })
+                ?? catalog.search(query: t.query, group: nil).first
             let block = ExerciseBlock(
                 exerciseName: match?.name ?? t.fallbackName,
                 imuLabel: match?.imuLabel ?? t.fallbackLabel,
