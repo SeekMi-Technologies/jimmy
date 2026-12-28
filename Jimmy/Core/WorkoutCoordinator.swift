@@ -138,11 +138,11 @@ public final class WorkoutCoordinator {
         onCalibrationSample = nil
         if stateMachine.phase == .idle {
             motionEngine.stop()
-            audioEngine.stop()
+            audioEngine.stopKeepAlive()
         } else if stateMachine.phase == .completed {
             motionEngine.stop()
             if completionTeardownTask == nil {
-                audioEngine.stop()
+                audioEngine.stopKeepAlive()
             }
         }
     }
