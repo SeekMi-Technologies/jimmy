@@ -65,19 +65,19 @@ public enum HeadGestureEvent: Equatable, Sendable {
 }
 
 public struct HeadGestureConfig: Sendable, Equatable {
-    /// Minimum pitch angular velocity (rad/s) to consider a crisp nod pulse.
-    public var nodPeakThreshold: Double = 1.8
-    /// Maximum cross-axis yaw velocity (rad/s) during a nod pulse.
+    /// Minimum pitch angular velocity (rad/s) to consider a crisp nod pulse (calibrated on AirPods 4 @ 50Hz).
+    public var nodPeakThreshold: Double = 1.35
+    /// Maximum cross-axis yaw/roll velocity (rad/s) during a gentle nod pulse.
     public var nodMaxCrossAxis: Double = 1.2
     /// Biphasic reversal window for a single nod (down then up) in seconds.
     public var nodReversalWindow: Double = 0.45
     /// Time window between two nod pulses to qualify as a deliberate double-nod.
     public var doubleNodMinGap: Double = 0.18
     public var doubleNodMaxGap: Double = 1.00
-    /// Minimum yaw angular velocity (rad/s) to consider a crisp shake pulse.
+    /// Minimum yaw (`rz`) angular velocity (rad/s) to consider a crisp left-right shake pulse.
     public var shakePeakThreshold: Double = 2.2
-    /// Maximum cross-axis pitch velocity (rad/s) during a shake pulse.
-    public var shakeMaxCrossAxis: Double = 1.4
+    /// Maximum cross-axis pitch (`rx`) velocity (rad/s) during a gentle shake pulse.
+    public var shakeMaxCrossAxis: Double = 1.6
     /// Reversal window for left-right shake in seconds.
     public var shakeReversalWindow: Double = 0.55
     /// Cooldown after emitting a gesture to prevent duplicate fires.
@@ -207,9 +207,9 @@ public final class HeadGestureDetector: @unchecked Sendable {
     private func detectNodPulse(sample: IMUSample) -> Bool {
         let ts = sample.ts
         let rx = sample.rx
-        let absRy = abs(sample.ry)
+        let crossAxis = max(abs(sample.ry), abs(sample.rz))
 
-        if absRy > config.nodMaxCrossAxis {
+        if crossAxis > max(config.nodMaxCrossAxis, abs(rx) * 0.55) {
             nodPhaseSign = 0
             return false
         }
@@ -225,7 +225,7 @@ public final class HeadGestureDetector: @unchecked Sendable {
             }
             return false
         } else {
-            let oppositeThreshold = config.nodPeakThreshold * 0.75
+            let oppositeThreshold = config.nodPeakThreshold * 0.72
             if (nodPhaseSign == 1 && rx <= -oppositeThreshold) ||
                (nodPhaseSign == -1 && rx >= oppositeThreshold) {
                 nodPhaseSign = 0
@@ -237,10 +237,10 @@ public final class HeadGestureDetector: @unchecked Sendable {
 
     private func detectShake(sample: IMUSample) -> HeadGestureEvent? {
         let ts = sample.ts
-        let ry = sample.ry
+        let rz = sample.rz
         let absRx = abs(sample.rx)
 
-        if absRx > config.shakeMaxCrossAxis {
+        if absRx > max(config.shakeMaxCrossAxis, abs(rz) * 0.55) {
             shakePhaseSign = 0
             return nil
         }
@@ -250,15 +250,15 @@ public final class HeadGestureDetector: @unchecked Sendable {
         }
 
         if shakePhaseSign == 0 {
-            if abs(ry) >= config.shakePeakThreshold {
-                shakePhaseSign = ry > 0 ? 1 : -1
+            if abs(rz) >= config.shakePeakThreshold {
+                shakePhaseSign = rz > 0 ? 1 : -1
                 shakePhaseStartTs = ts
             }
             return nil
         } else {
-            let oppositeThreshold = config.shakePeakThreshold * 0.75
-            if (shakePhaseSign == 1 && ry <= -oppositeThreshold) ||
-               (shakePhaseSign == -1 && ry >= oppositeThreshold) {
+            let oppositeThreshold = config.shakePeakThreshold * 0.72
+            if (shakePhaseSign == 1 && rz <= -oppositeThreshold) ||
+               (shakePhaseSign == -1 && rz >= oppositeThreshold) {
                 shakePhaseSign = 0
                 return .shake
             }

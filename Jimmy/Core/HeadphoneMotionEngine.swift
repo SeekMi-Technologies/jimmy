@@ -175,19 +175,19 @@ public final class HeadphoneMotionEngine: NSObject {
         var result: [IMUSample] = []
         var ts = startTs
 
-        func appendSamples(count: Int, rxAt: (Int) -> Double = { _ in 0 }, ryAt: (Int) -> Double = { _ in 0 }, label: String) {
+        func appendSamples(count: Int, rxAt: (Int) -> Double = { _ in 0 }, rzAt: (Int) -> Double = { _ in 0 }, label: String) {
             for i in 0..<count {
                 let rx = rxAt(i)
-                let ry = ryAt(i)
+                let rz = rzAt(i)
                 result.append(
                     IMUSample(
                         ts: ts,
                         pitch: rx * 0.08,
                         roll: 0,
-                        yaw: ry * 0.08,
+                        yaw: rz * 0.08,
                         rx: rx,
-                        ry: ry,
-                        rz: 0,
+                        ry: 0,
+                        rz: rz,
                         gx: 0,
                         gy: -1.0,
                         gz: 0,
@@ -208,8 +208,9 @@ public final class HeadphoneMotionEngine: NSObject {
         }
 
         func appendShakePulse(amplitude: Double = 3.0, label: String) {
-            appendSamples(count: 7, ryAt: { i in sin(Double(i + 1) / 8.0 * .pi) * -amplitude }, label: label)
-            appendSamples(count: 7, ryAt: { i in sin(Double(i + 1) / 8.0 * .pi) * amplitude }, label: label)
+            // AirPods 4 yaw (left-right shake) is on the rz axis.
+            appendSamples(count: 7, rzAt: { i in sin(Double(i + 1) / 8.0 * .pi) * -amplitude }, label: label)
+            appendSamples(count: 7, rzAt: { i in sin(Double(i + 1) / 8.0 * .pi) * amplitude }, label: label)
         }
 
         switch script {

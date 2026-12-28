@@ -70,6 +70,51 @@ final class HeadGestureDetectorTests: XCTestCase {
             }
         }
         XCTAssertEqual(events, [.shake])
+
+        // Real AirPods 4 profile: vigorous left-right shake on rz (±7.0 rad/s) with natural rx coupling (±2.0 rad/s)
+        // must fire .shake in undo window and NOT trigger a nod pulse in active set.
+        detector.reset()
+        let dt = 1.0 / 50.0
+        var vigorousShakeFrames: [IMUSample] = []
+        for i in 0..<24 {
+            let phase = i < 8 ? -1.0 : (i < 16 ? 1.0 : 0.0)
+            vigorousShakeFrames.append(
+                IMUSample(
+                    ts: 2.0 + Double(i) * dt,
+                    pitch: 0, roll: 0, yaw: 0,
+                    rx: phase * 2.0, ry: 0.6, rz: phase * 7.0,
+                    gx: 0, gy: -1, gz: 0,
+                    ax: 0, ay: 0, az: 0,
+                    label: "rest"
+                )
+            )
+        }
+        var undoEvents: [HeadGestureEvent] = []
+        for frame in vigorousShakeFrames {
+            if let event = detector.process(
+                sample: frame,
+                isResponseWindowOpen: false,
+                isActiveSet: false,
+                isUndoWindowOpen: true
+            ) {
+                undoEvents.append(event)
+            }
+        }
+        XCTAssertEqual(undoEvents, [.shake])
+
+        detector.reset()
+        var falseNodEvents: [HeadGestureEvent] = []
+        for frame in vigorousShakeFrames {
+            if let event = detector.process(
+                sample: frame,
+                isResponseWindowOpen: true,
+                isActiveSet: false,
+                isUndoWindowOpen: false
+            ) {
+                falseNodEvents.append(event)
+            }
+        }
+        XCTAssertFalse(falseNodEvents.contains(.singleNod))
     }
 
     func testContinuousMusicVibeDoesNotTriggerOutsideWindowAndSuppressesAfterRepeatedPulses() {
