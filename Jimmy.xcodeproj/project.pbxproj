@@ -10,6 +10,7 @@
 		161387ECBA2D79E84E041954 /* AudioKeepAliveEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE8576DEA1AD4DAFDE327774 /* AudioKeepAliveEngine.swift */; };
 		171A8DA7BD819A4B0AB115C6 /* IMURecorderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BFFDE83AE8D47153843366C /* IMURecorderTests.swift */; };
 		3E1C7EF463C8334C60370F78 /* HeadGestureDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBBF8F738291D8FF37E1E3BD /* HeadGestureDetector.swift */; };
+		52340ABE357A690FADB75826 /* WorkoutCoordinatorE2ETests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2AE3AC457F5E5F3D4DC4C60 /* WorkoutCoordinatorE2ETests.swift */; };
 		61CD3F2314E58C46C64BC9E9 /* HeadphoneMotionEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0E0676AF4DC7B212B923F83 /* HeadphoneMotionEngine.swift */; };
 		630881B036E2ACD30459C8DB /* HeadGestureDetectorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20E34451D98FD90149444A3E /* HeadGestureDetectorTests.swift */; };
 		65A78332EDD458376668C351 /* JimmyIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7359677450AFC10F7410A750 /* JimmyIntents.swift */; };
@@ -79,6 +80,7 @@
 		DE8576DEA1AD4DAFDE327774 /* AudioKeepAliveEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioKeepAliveEngine.swift; sourceTree = "<group>"; };
 		F08B22614EACC59049ABDC2B /* IMURecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IMURecorder.swift; sourceTree = "<group>"; };
 		F0E0676AF4DC7B212B923F83 /* HeadphoneMotionEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeadphoneMotionEngine.swift; sourceTree = "<group>"; };
+		F2AE3AC457F5E5F3D4DC4C60 /* WorkoutCoordinatorE2ETests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutCoordinatorE2ETests.swift; sourceTree = "<group>"; };
 		FBBF8F738291D8FF37E1E3BD /* HeadGestureDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeadGestureDetector.swift; sourceTree = "<group>"; };
 		FC8CF287213ECCBC1DE062B5 /* JimmyActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JimmyActivityAttributes.swift; sourceTree = "<group>"; };
 		FF60185FDA45FBC8DEDF188B /* WorkoutStateMachine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutStateMachine.swift; sourceTree = "<group>"; };
@@ -90,6 +92,7 @@
 			children = (
 				20E34451D98FD90149444A3E /* HeadGestureDetectorTests.swift */,
 				1BFFDE83AE8D47153843366C /* IMURecorderTests.swift */,
+				F2AE3AC457F5E5F3D4DC4C60 /* WorkoutCoordinatorE2ETests.swift */,
 				4036C2FA63C3037117102258 /* WorkoutStateMachineTests.swift */,
 			);
 			path = JimmyTests;
@@ -292,6 +295,7 @@
 			files = (
 				630881B036E2ACD30459C8DB /* HeadGestureDetectorTests.swift in Sources */,
 				171A8DA7BD819A4B0AB115C6 /* IMURecorderTests.swift in Sources */,
+				52340ABE357A690FADB75826 /* WorkoutCoordinatorE2ETests.swift in Sources */,
 				CA39CC465DF346BFC74CE9C9 /* WorkoutStateMachineTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

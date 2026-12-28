@@ -85,7 +85,7 @@ public struct HeadGestureConfig: Sendable, Equatable {
     /// Confirmation silence after a 2nd nod pulse to verify it is a deliberate double-nod rather than continuous rhythmic head-bobbing.
     public var doubleNodConfirmSilence: Double = 0.55
     /// If >= this many nod-like pulses occur in the lookback window, treat as music-vibe head bobbing and suppress.
-    public var vibeLookbackSeconds: Double = 3.0
+    public var vibeLookbackSeconds: Double = 1.8
     public var vibePulseSuppressThreshold: Int = 3
 
     public init() {}
