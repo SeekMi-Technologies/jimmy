@@ -2,6 +2,7 @@ import CoreMotion
 import Foundation
 
 public enum MockGestureScript: String, CaseIterable, Sendable {
+    case still = "Hold Still (2s)"
     case nod = "Nod (Yes)"
     case shake = "Shake (No)"
     case musicVibe = "Music Vibe (Bob)"
@@ -222,6 +223,13 @@ public final class HeadphoneMotionEngine: NSObject {
         }
 
         switch script {
+        case .still:
+            appendSamples(
+                count: 110,
+                rxAt: { i in sin(Double(i) * 0.4) * 0.03 },
+                rzAt: { i in cos(Double(i) * 0.3) * 0.03 },
+                tag: "still"
+            )
         case .nod:
             appendSamples(count: 8, tag: "nod")
             appendNodPulse(tag: "nod")

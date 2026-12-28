@@ -101,6 +101,14 @@ public struct HeadGestureConfig: Sendable, Equatable {
 /// - `.shake` (No / Undo / Skip): crisp left-right yaw (`rz`) reversal.
 public final class HeadGestureDetector: @unchecked Sendable {
     public var config: HeadGestureConfig
+    public var profile: GestureCalibrationProfile {
+        didSet {
+            config.nodPeakThreshold = profile.nodPeakThreshold
+            config.shakePeakThreshold = profile.shakePeakThreshold
+            config.nodMaxCrossAxis = profile.nodMaxCrossAxis
+            config.shakeMaxCrossAxis = profile.shakeMaxCrossAxis
+        }
+    }
 
     private var nodPhaseSign: Int = 0
     private var nodPhaseStartTs: Double = -10
@@ -112,8 +120,18 @@ public final class HeadGestureDetector: @unchecked Sendable {
     private var lastEmittedTs: Double = -10
     private var lastShakeEmittedTs: Double = -10
 
-    public init(config: HeadGestureConfig = HeadGestureConfig()) {
+    public init(
+        config: HeadGestureConfig = HeadGestureConfig(),
+        profile: GestureCalibrationProfile = .defaultAirPods4
+    ) {
         self.config = config
+        self.profile = profile
+        if profile.isPersonalized {
+            self.config.nodPeakThreshold = profile.nodPeakThreshold
+            self.config.shakePeakThreshold = profile.shakePeakThreshold
+            self.config.nodMaxCrossAxis = profile.nodMaxCrossAxis
+            self.config.shakeMaxCrossAxis = profile.shakeMaxCrossAxis
+        }
     }
 
     /// Clears any in-flight nod confirmation without erasing shake cooldown or rhythmic-bobbing history.
@@ -214,8 +232,9 @@ public final class HeadGestureDetector: @unchecked Sendable {
 
     private func detectNodPulse(sample: IMUSample) -> Bool {
         let ts = sample.ts
-        let rx = sample.rx
-        let crossAxis = max(abs(sample.ry), abs(sample.rz))
+        let proj = profile.project(sample: sample)
+        let rx = proj.nod
+        let crossAxis = max(abs(proj.shake), proj.residual)
 
         if crossAxis > max(config.nodMaxCrossAxis, abs(rx) * 0.55) {
             nodPhaseSign = 0
@@ -244,8 +263,9 @@ public final class HeadGestureDetector: @unchecked Sendable {
 
     private func detectShake(sample: IMUSample) -> HeadGestureEvent? {
         let ts = sample.ts
-        let rz = sample.rz
-        let absRx = abs(sample.rx)
+        let proj = profile.project(sample: sample)
+        let rz = proj.shake
+        let absRx = abs(proj.nod)
 
         if absRx > max(config.shakeMaxCrossAxis, abs(rz) * 0.55) {
             shakePhaseSign = 0

@@ -3,6 +3,7 @@ import SwiftUI
 struct PlanListView: View {
     @Bindable var coordinator: WorkoutCoordinator
     let onStartPlan: (WorkoutPlan) -> Void
+    let onOpenCalibration: () -> Void
     let onOpenDebug: () -> Void
 
     @State private var editingPlan: WorkoutPlan?
@@ -48,10 +49,17 @@ struct PlanListView: View {
             .navigationTitle("Jimmy")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button(action: onOpenDebug) {
-                        Image(systemName: "slider.horizontal.3")
+                    HStack(spacing: 12) {
+                        Button(action: onOpenDebug) {
+                            Image(systemName: "slider.horizontal.3")
+                        }
+                        .accessibilityLabel("Debug Settings")
+
+                        Button(action: onOpenCalibration) {
+                            Image(systemName: "airpods.gen4")
+                        }
+                        .accessibilityLabel("Gesture Calibration")
                     }
-                    .accessibilityLabel("Debug Settings")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {

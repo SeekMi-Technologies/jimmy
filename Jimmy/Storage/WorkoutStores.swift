@@ -13,6 +13,12 @@ public protocol WorkoutHistoryStoring: Sendable {
     func delete(id: UUID) throws
 }
 
+public protocol GestureCalibrationStoring: Sendable {
+    func loadProfile() throws -> GestureCalibrationProfile?
+    func save(_ profile: GestureCalibrationProfile) throws
+    func clear() throws
+}
+
 public final class JSONWorkoutPlanStore: WorkoutPlanStoring, @unchecked Sendable {
     private let fileURL: URL
     private let queue = DispatchQueue(label: "com.seekmi.jimmy.planStore")
@@ -143,5 +149,56 @@ public final class JSONWorkoutHistoryStore: WorkoutHistoryStoring, @unchecked Se
         )
         let data = try encoder.encode(sessions)
         try data.write(to: fileURL, options: [.atomic])
+    }
+}
+
+public final class JSONGestureCalibrationStore: GestureCalibrationStoring, @unchecked Sendable {
+    private let fileURL: URL
+    private let queue = DispatchQueue(label: "com.seekmi.jimmy.calibrationStore")
+    private let encoder: JSONEncoder
+    private let decoder: JSONDecoder
+
+    public init(directory: URL? = nil) {
+        let baseDir = directory ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+            .appendingPathComponent("JimmyData", isDirectory: true)
+        self.fileURL = baseDir.appendingPathComponent("calibration.json")
+
+        let enc = JSONEncoder()
+        enc.dateEncodingStrategy = .iso8601
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        self.encoder = enc
+
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        self.decoder = dec
+    }
+
+    public func loadProfile() throws -> GestureCalibrationProfile? {
+        try queue.sync {
+            guard FileManager.default.fileExists(atPath: fileURL.path) else {
+                return nil
+            }
+            let data = try Data(contentsOf: fileURL)
+            return try decoder.decode(GestureCalibrationProfile.self, from: data)
+        }
+    }
+
+    public func save(_ profile: GestureCalibrationProfile) throws {
+        try queue.sync {
+            try FileManager.default.createDirectory(
+                at: fileURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            let data = try encoder.encode(profile)
+            try data.write(to: fileURL, options: [.atomic])
+        }
+    }
+
+    public func clear() throws {
+        try queue.sync {
+            if FileManager.default.fileExists(atPath: fileURL.path) {
+                try FileManager.default.removeItem(at: fileURL)
+            }
+        }
     }
 }

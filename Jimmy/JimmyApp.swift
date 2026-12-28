@@ -11,6 +11,7 @@ struct JimmyApp: App {
             for item in shared.history {
                 shared.deleteHistorySession(id: item.id)
             }
+            shared.resetCalibrationProfile()
         }
         return shared
     }()

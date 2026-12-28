@@ -130,6 +130,74 @@ final class JimmySimulatorE2EUITests: XCTestCase {
         saveScreenshot(app: app, name: "08-history-export")
     }
 
+    func testFullGestureCalibrationAndSandboxSimulatorE2E() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--uitesting-reset"]
+        app.launch()
+
+        // 1. Open Gesture Calibration from Plans toolbar
+        let calButton = app.buttons["Gesture Calibration"]
+        XCTAssertTrue(calButton.waitForExistence(timeout: 5))
+        calButton.tap()
+
+        let title = app.staticTexts["calibrationStepTitle"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertEqual(title.label, "Keep Head Still")
+
+        // 2. Step 1: 2s Stillness via Simulator Mock IMU
+        app.buttons["Still 2s"].tap()
+        let nodStepPredicate = NSPredicate(format: "label BEGINSWITH %@", "Nod Naturally")
+        expectation(for: nodStepPredicate, evaluatedWith: title)
+        waitForExpectations(timeout: 6)
+
+        // 3. Step 2: 3 natural nods
+        let nodButton = app.buttons["Nod"]
+        for _ in 0..<3 {
+            nodButton.tap()
+            Thread.sleep(forTimeInterval: 1.35)
+        }
+        let shakeStepPredicate = NSPredicate(format: "label BEGINSWITH %@", "Shake Left & Right")
+        expectation(for: shakeStepPredicate, evaluatedWith: title)
+        waitForExpectations(timeout: 5)
+
+        // 4. Step 3: 3 natural shakes -> enters Calibrated Live Test sandbox
+        let shakeButton = app.buttons["Shake"]
+        for _ in 0..<3 {
+            shakeButton.tap()
+            Thread.sleep(forTimeInterval: 1.0)
+        }
+        let sandboxPredicate = NSPredicate(format: "label == %@", "Calibrated · Live Test")
+        expectation(for: sandboxPredicate, evaluatedWith: title)
+        waitForExpectations(timeout: 5)
+        saveScreenshot(app: app, name: "09-calibration-sandbox-ready")
+
+        // 5. Step 4: Verify live sandbox Nod, Shake, and Music Bobbing rejection
+        nodButton.tap()
+        let badge = app.staticTexts["sandboxFeedbackBadge"]
+        XCTAssertTrue(badge.waitForExistence(timeout: 4))
+        XCTAssertTrue(badge.label.contains("NOD"))
+
+        Thread.sleep(forTimeInterval: 0.8)
+        shakeButton.tap()
+        let shakeBadgePred = NSPredicate(format: "label CONTAINS %@", "SHAKE")
+        expectation(for: shakeBadgePred, evaluatedWith: badge)
+        waitForExpectations(timeout: 4)
+
+        Thread.sleep(forTimeInterval: 0.8)
+        app.buttons["Bob"].tap()
+        let bobBadgePred = NSPredicate(format: "label CONTAINS %@", "IGNORED")
+        expectation(for: bobBadgePred, evaluatedWith: badge)
+        waitForExpectations(timeout: 5)
+        saveScreenshot(app: app, name: "10-calibration-sandbox-verified")
+
+        // 6. Dismiss & reopen -> verify personalized calibration persisted
+        app.buttons["Done"].tap()
+        XCTAssertTrue(calButton.waitForExistence(timeout: 4))
+        calButton.tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 4))
+        XCTAssertEqual(title.label, "Calibrated · Live Test")
+    }
+
     private func saveScreenshot(app: XCUIApplication, name: String) {
         let screenshot = app.screenshot()
         let attachment = XCTAttachment(screenshot: screenshot)

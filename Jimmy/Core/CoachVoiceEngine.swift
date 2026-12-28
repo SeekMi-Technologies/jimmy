@@ -58,4 +58,20 @@ public enum CoachCueFormatter {
     public static func workoutCompleted() -> String {
         "Workout complete. Great job."
     }
+
+    public static func calibrationStill() -> String {
+        "Keep your head still for 2 seconds."
+    }
+
+    public static func calibrationNod() -> String {
+        "Now nod naturally 3 times."
+    }
+
+    public static func calibrationShake() -> String {
+        "Great. Now shake your head left and right 3 times."
+    }
+
+    public static func calibrationComplete() -> String {
+        "Calibration complete. Try nodding or shaking to test."
+    }
 }

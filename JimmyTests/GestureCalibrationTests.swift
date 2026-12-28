@@ -1,0 +1,269 @@
+import Foundation
+import Testing
+@testable import Jimmy
+
+struct GestureCalibrationTests {
+    private func makeSamples(
+        startTs: Double = 0,
+        count: Int,
+        dt: Double = 1.0 / 50.0,
+        omegaAt: (Int) -> Vec3,
+        attitudeAt: (Int) -> (pitch: Double, roll: Double, yaw: Double) = { _ in (0, 0, 0) }
+    ) -> [IMUSample] {
+        var samples: [IMUSample] = []
+        var ts = startTs
+        for i in 0..<count {
+            let w = omegaAt(i)
+            let att = attitudeAt(i)
+            samples.append(
+                IMUSample(
+                    ts: ts,
+                    pitch: att.pitch,
+                    roll: att.roll,
+                    yaw: att.yaw,
+                    rx: w.x,
+                    ry: w.y,
+                    rz: w.z,
+                    gx: 0,
+                    gy: -1,
+                    gz: 0,
+                    ax: 0,
+                    ay: 0,
+                    az: 0,
+                    label: "calibration"
+                )
+            )
+            ts += dt
+        }
+        return samples
+    }
+
+    private func makeGestureSequence(
+        startTs: Double,
+        axis: Vec3,
+        amplitude: Double,
+        repetitions: Int,
+        dt: Double = 1.0 / 50.0
+    ) -> [IMUSample] {
+        var result: [IMUSample] = []
+        var ts = startTs
+        let unit = axis.normalized
+
+        for _ in 0..<repetitions {
+            // Down / first swing (negative along axis)
+            for i in 0..<6 {
+                let s = sin(Double(i + 1) / 7.0 * .pi) * -amplitude
+                let w = unit.scaled(by: s)
+                result.append(IMUSample(ts: ts, pitch: 0, roll: 0, yaw: 0, rx: w.x, ry: w.y, rz: w.z, gx: 0, gy: -1, gz: 0, ax: 0, ay: 0, az: 0, label: "cal"))
+                ts += dt
+            }
+            // Return swing (positive along axis)
+            for i in 0..<6 {
+                let s = sin(Double(i + 1) / 7.0 * .pi) * amplitude
+                let w = unit.scaled(by: s)
+                result.append(IMUSample(ts: ts, pitch: 0, roll: 0, yaw: 0, rx: w.x, ry: w.y, rz: w.z, gx: 0, gy: -1, gz: 0, ax: 0, ay: 0, az: 0, label: "cal"))
+                ts += dt
+            }
+            // Quiet gap between reps (0.40s)
+            for _ in 0..<20 {
+                result.append(IMUSample(ts: ts, pitch: 0, roll: 0, yaw: 0, rx: 0, ry: 0, rz: 0, gx: 0, gy: -1, gz: 0, ax: 0, ay: 0, az: 0, label: "cal"))
+                ts += dt
+            }
+        }
+        return result
+    }
+
+    @Test func rotatedWearingAngle30DegreesRecoversAxesAndDetectsGestures() throws {
+        // Rotate standard AirPods 4 axes by 30 deg around Y (tilted ear / wearing angle).
+        let theta = 30.0 * .pi / 180.0
+        let trueNodAxis = Vec3(x: cos(theta), y: 0.12, z: sin(theta)).normalized
+        let trueShakeAxis = Vec3(x: -sin(theta), y: 0.08, z: cos(theta)).orthogonalized(against: trueNodAxis)
+
+        let still = makeSamples(startTs: 0, count: 100) { i in
+            Vec3(x: sin(Double(i)) * 0.03, y: cos(Double(i)) * 0.02, z: 0.02)
+        }
+        let nods = makeGestureSequence(startTs: 3.0, axis: trueNodAxis, amplitude: 2.1, repetitions: 3)
+        let shakes = makeGestureSequence(startTs: 6.0, axis: trueShakeAxis, amplitude: 2.8, repetitions: 3)
+
+        let profile = try GestureCalibrator.fit(stillSamples: still, nodSamples: nods, shakeSamples: shakes)
+
+        #expect(profile.isPersonalized)
+        // Recovered axes match true rotated axes within < 3 degrees (dot > 0.998)
+        #expect(profile.nodAxis.dot(trueNodAxis) > 0.998)
+        #expect(abs(profile.shakeAxis.dot(trueShakeAxis)) > 0.998)
+        // Nod & shake axes are strictly orthogonal
+        #expect(abs(profile.nodAxis.dot(profile.shakeAxis)) < 0.01)
+
+        // Feed a rotated isolated nod + rotated shake into HeadGestureDetector with the fitted profile
+        let detector = HeadGestureDetector(profile: profile)
+        var rotatedNod = makeGestureSequence(startTs: 10.0, axis: trueNodAxis, amplitude: 2.0, repetitions: 1)
+        // Add 0.65s trailing stillness for isolated-nod confirmation
+        let lastTs = rotatedNod.last!.ts + 0.02
+        rotatedNod += makeSamples(startTs: lastTs, count: 35) { _ in .zero }
+
+        var events: [HeadGestureEvent] = []
+        for s in rotatedNod {
+            if let e = detector.process(sample: s, allowNod: true, allowShake: true) {
+                events.append(e)
+            }
+        }
+        #expect(events == [.nod])
+
+        let rotatedShake = makeGestureSequence(startTs: 15.0, axis: trueShakeAxis, amplitude: 2.7, repetitions: 1)
+        events.removeAll()
+        for s in rotatedShake {
+            if let e = detector.process(sample: s, allowNod: true, allowShake: true) {
+                events.append(e)
+            }
+        }
+        #expect(events == [.shake])
+    }
+
+    @Test func gentleVsEnergeticUsersFitDistinctPersonalThresholds() throws {
+        let still = makeSamples(startTs: 0, count: 100) { _ in Vec3(x: 0.03, y: 0.02, z: 0.02) }
+
+        // Gentle user: natural nod peak ~1.25 rad/s (below default 1.35 rad/s!)
+        let gentleNods = makeGestureSequence(startTs: 3.0, axis: .unitX, amplitude: 1.25, repetitions: 3)
+        let gentleShakes = makeGestureSequence(startTs: 6.0, axis: .unitZ, amplitude: 1.90, repetitions: 3)
+        let gentleProfile = try GestureCalibrator.fit(stillSamples: still, nodSamples: gentleNods, shakeSamples: gentleShakes)
+
+        // Energetic user: natural nod peak ~3.20 rad/s
+        let heavyNods = makeGestureSequence(startTs: 3.0, axis: .unitX, amplitude: 3.20, repetitions: 3)
+        let heavyShakes = makeGestureSequence(startTs: 6.0, axis: .unitZ, amplitude: 4.10, repetitions: 3)
+        let heavyProfile = try GestureCalibrator.fit(stillSamples: still, nodSamples: heavyNods, shakeSamples: heavyShakes)
+
+        #expect(gentleProfile.nodPeakThreshold < 1.0)
+        #expect(heavyProfile.nodPeakThreshold > 1.8)
+        #expect(gentleProfile.shakePeakThreshold < heavyProfile.shakePeakThreshold)
+
+        // Gentle 1.15 rad/s nod MUST trigger with gentleProfile, and MUST NOT trigger with heavyProfile
+        var testNod = makeGestureSequence(startTs: 10.0, axis: .unitX, amplitude: 1.15, repetitions: 1)
+        testNod += makeSamples(startTs: testNod.last!.ts + 0.02, count: 35) { _ in .zero }
+
+        let gentleDetector = HeadGestureDetector(profile: gentleProfile)
+        let heavyDetector = HeadGestureDetector(profile: heavyProfile)
+
+        let gentleEvents = testNod.compactMap { gentleDetector.process(sample: $0, allowNod: true, allowShake: true) }
+        let heavyEvents = testNod.compactMap { heavyDetector.process(sample: $0, allowNod: true, allowShake: true) }
+
+        #expect(gentleEvents == [.nod])
+        #expect(heavyEvents.isEmpty)
+    }
+
+    @Test func rejectsExcessiveStillnessMotionAndNonSeparableAxes() {
+        let noisyStill = makeSamples(startTs: 0, count: 100) { _ in Vec3(x: 1.8, y: 0.2, z: 0.1) }
+        let nods = makeGestureSequence(startTs: 3.0, axis: .unitX, amplitude: 2.0, repetitions: 3)
+        let shakes = makeGestureSequence(startTs: 6.0, axis: .unitZ, amplitude: 2.5, repetitions: 3)
+
+        #expect(throws: GestureCalibrationError.self) {
+            _ = try GestureCalibrator.fit(stillSamples: noisyStill, nodSamples: nods, shakeSamples: shakes)
+        }
+
+        // Same axis for both nod and shake -> axesNotSeparable
+        let cleanStill = makeSamples(startTs: 0, count: 100) { _ in Vec3(x: 0.03, y: 0.02, z: 0.02) }
+        #expect(throws: GestureCalibrationError.self) {
+            _ = try GestureCalibrator.fit(stillSamples: cleanStill, nodSamples: nods, shakeSamples: nods)
+        }
+    }
+
+    @Test func calibrationStoreRoundTripsAndClearsProfile() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("jimmy-cal-store-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = JSONGestureCalibrationStore(directory: tempDir)
+        #expect(try store.loadProfile() == nil)
+
+        let profile = GestureCalibrationProfile(
+            calibratedAt: Date(timeIntervalSince1970: 1_798_500_000),
+            nodAxis: Vec3(x: 0.866, y: 0.0, z: 0.5),
+            shakeAxis: Vec3(x: -0.5, y: 0.0, z: 0.866),
+            nodPeakThreshold: 1.12,
+            shakePeakThreshold: 1.95,
+            nodMaxCrossAxis: 1.05,
+            shakeMaxCrossAxis: 1.46,
+            baselineNoiseFloor: 0.06,
+            sampleRateHz: 50.0,
+            isPersonalized: true
+        )
+
+        try store.save(profile)
+        let loaded = try store.loadProfile()
+        #expect(loaded == profile)
+
+        try store.clear()
+        #expect(try store.loadProfile() == nil)
+    }
+
+    @Test func calibrationSessionEngineRunsFullFourStepFlowAndSandbox() {
+        let engine = CalibrationSessionEngine(stillnessDuration: 2.0, targetRepetitions: 3)
+
+        // Step 1: 2.2s stillness with tilted natural posture (pitch = -0.35 rad looking down at phone)
+        let still = makeSamples(
+            startTs: 0,
+            count: 110,
+            omegaAt: { _ in Vec3(x: 0.02, y: 0.01, z: 0.02) },
+            attitudeAt: { _ in (pitch: -0.35, roll: 0.05, yaw: 0.1) }
+        )
+        var enteredNod = false
+        for s in still {
+            for ev in engine.ingest(s) {
+                if case .stepEntered(.nod(0, 3)) = ev { enteredNod = true }
+            }
+        }
+        #expect(enteredNod)
+        #expect(abs(engine.tarePitch - (-0.35)) < 0.01)
+
+        // Step 2: 3 natural nods
+        let nods = makeGestureSequence(startTs: 3.0, axis: .unitX, amplitude: 2.2, repetitions: 3)
+        var enteredShake = false
+        for s in nods {
+            for ev in engine.ingest(s) {
+                if case .stepEntered(.shake(0, 3)) = ev { enteredShake = true }
+            }
+        }
+        #expect(enteredShake)
+
+        // Step 3: 3 natural shakes -> fits profile & enters sandbox
+        let shakes = makeGestureSequence(startTs: 7.0, axis: .unitZ, amplitude: 2.9, repetitions: 3)
+        var fittedProfile: GestureCalibrationProfile?
+        for s in shakes {
+            for ev in engine.ingest(s) {
+                if case .profileFitted(let p) = ev { fittedProfile = p }
+            }
+        }
+        #expect(fittedProfile != nil)
+        #expect(fittedProfile?.isPersonalized == true)
+
+        // Step 4: Sandbox detects nod, shake, and ignores music bobbing
+        let sandboxNod = HeadphoneMotionEngine.buildMockFrames(for: .nod, startTs: 12.0)
+        var sawNod = false
+        for s in sandboxNod {
+            for ev in engine.ingest(s) {
+                if ev == .sandboxEvent(.nodDetected) { sawNod = true }
+            }
+        }
+        #expect(sawNod)
+
+        let sandboxShake = HeadphoneMotionEngine.buildMockFrames(for: .shake, startTs: 15.0)
+        var sawShake = false
+        for s in sandboxShake {
+            for ev in engine.ingest(s) {
+                if ev == .sandboxEvent(.shakeDetected) { sawShake = true }
+            }
+        }
+        #expect(sawShake)
+
+        let sandboxBob = HeadphoneMotionEngine.buildMockFrames(for: .musicVibe, startTs: 18.0)
+        var sawBobIgnored = false
+        var falseTrigger = false
+        for s in sandboxBob {
+            for ev in engine.ingest(s) {
+                if ev == .sandboxEvent(.bobbingIgnored) { sawBobIgnored = true }
+                if ev == .sandboxEvent(.nodDetected) { falseTrigger = true }
+            }
+        }
+        #expect(sawBobIgnored)
+        #expect(!falseTrigger)
+    }
+}

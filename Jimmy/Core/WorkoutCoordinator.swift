@@ -9,6 +9,7 @@ public final class WorkoutCoordinator {
     public let catalog: ExerciseCatalogProviding
     public let planStore: WorkoutPlanStoring
     public let historyStore: WorkoutHistoryStoring
+    public let calibrationStore: GestureCalibrationStoring
 
     public let stateMachine = WorkoutStateMachine()
     public let audioEngine = AudioKeepAliveEngine()
@@ -20,6 +21,8 @@ public final class WorkoutCoordinator {
 
     public private(set) var plans: [WorkoutPlan] = []
     public private(set) var history: [WorkoutSessionSummary] = []
+    public private(set) var calibrationProfile: GestureCalibrationProfile = .defaultAirPods4
+    public var onCalibrationSample: ((IMUSample) -> Void)?
 
     public private(set) var activePlanName: String = ""
     public private(set) var snapshot: WorkoutStateSnapshot
@@ -57,12 +60,14 @@ public final class WorkoutCoordinator {
         catalog: ExerciseCatalogProviding = BundledExerciseCatalog(),
         planStore: WorkoutPlanStoring = JSONWorkoutPlanStore(),
         historyStore: WorkoutHistoryStoring = JSONWorkoutHistoryStore(),
+        calibrationStore: GestureCalibrationStoring = JSONGestureCalibrationStore(),
         imuRecorder: IMURecorder = IMURecorder(),
         voiceEngine: CoachVoiceProviding? = nil
     ) {
         self.catalog = catalog
         self.planStore = planStore
         self.historyStore = historyStore
+        self.calibrationStore = calibrationStore
         self.imuRecorder = imuRecorder
         self.voiceEngine = voiceEngine ?? SystemCoachVoiceEngine(audioEngine: self.audioEngine)
         self.snapshot = stateMachine.snapshot(now: Date())
@@ -81,6 +86,58 @@ public final class WorkoutCoordinator {
             history = try historyStore.loadSessions()
         } catch {
             appendLog("Failed to load history: \(error.localizedDescription)")
+        }
+        do {
+            if let saved = try calibrationStore.loadProfile() {
+                calibrationProfile = saved
+                gestureDetector.profile = saved
+            } else {
+                calibrationProfile = .defaultAirPods4
+                gestureDetector.profile = .defaultAirPods4
+            }
+        } catch {
+            appendLog("Failed to load calibration: \(error.localizedDescription)")
+        }
+    }
+
+    public func saveCalibrationProfile(_ profile: GestureCalibrationProfile) {
+        calibrationProfile = profile
+        gestureDetector.profile = profile
+        do {
+            try calibrationStore.save(profile)
+            appendLog(
+                String(
+                    format: "Saved gesture calibration (nod >= %.2f, shake >= %.2f rad/s)",
+                    profile.nodPeakThreshold,
+                    profile.shakePeakThreshold
+                )
+            )
+        } catch {
+            appendLog("Failed to save calibration: \(error.localizedDescription)")
+        }
+    }
+
+    public func resetCalibrationProfile() {
+        calibrationProfile = .defaultAirPods4
+        gestureDetector.profile = .defaultAirPods4
+        do {
+            try calibrationStore.clear()
+            appendLog("Reset gesture calibration to AirPods 4 baseline")
+        } catch {
+            appendLog("Failed to reset calibration: \(error.localizedDescription)")
+        }
+    }
+
+    public func startCalibrationStreaming() {
+        if !motionEngine.isStreaming {
+            motionEngine.start()
+        }
+    }
+
+    public func stopCalibrationStreaming() {
+        onCalibrationSample = nil
+        if stateMachine.phase == .idle || stateMachine.phase == .completed {
+            motionEngine.stop()
         }
     }
 
@@ -354,6 +411,10 @@ public final class WorkoutCoordinator {
 
     func handleIncomingIMUSample(_ sample: IMUSample) {
         latestSample = sample
+        if let onCalibrationSample {
+            onCalibrationSample(sample)
+            return
+        }
         if isRecordingIMU {
             imuRecorder.append(sample)
             recordedSampleCount += 1

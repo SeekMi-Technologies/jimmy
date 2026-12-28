@@ -3,6 +3,7 @@ import SwiftUI
 struct RootTabView: View {
     @Bindable var coordinator: WorkoutCoordinator
     @State private var showDebugSheet = false
+    @State private var showCalibrationSheet = false
     @State private var showActiveWorkout = false
 
     var body: some View {
@@ -13,6 +14,7 @@ struct RootTabView: View {
                     coordinator.startWorkout(plan: plan)
                     showActiveWorkout = true
                 },
+                onOpenCalibration: { showCalibrationSheet = true },
                 onOpenDebug: { showDebugSheet = true }
             )
             .tabItem {
@@ -32,6 +34,9 @@ struct RootTabView: View {
                 coordinator: coordinator,
                 onDismiss: { showActiveWorkout = false }
             )
+        }
+        .sheet(isPresented: $showCalibrationSheet) {
+            GestureCalibrationView(coordinator: coordinator)
         }
         .sheet(isPresented: $showDebugSheet) {
             DebugSheetView(coordinator: coordinator)
