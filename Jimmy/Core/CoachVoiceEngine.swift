@@ -64,11 +64,11 @@ public enum CoachCueFormatter {
     }
 
     public static func calibrationNod() -> String {
-        "Now nod naturally 3 times."
+        "Now nod naturally 3 times, pausing briefly after each chime."
     }
 
     public static func calibrationShake() -> String {
-        "Great. Now shake your head left and right 3 times."
+        "Great. Now shake your head left and right 3 times, pausing briefly after each chime."
     }
 
     public static func calibrationComplete() -> String {
