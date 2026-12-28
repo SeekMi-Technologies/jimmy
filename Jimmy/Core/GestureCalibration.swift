@@ -280,19 +280,27 @@ public enum GestureCalibrator {
         var peaks: [Double] = []
         var currentPeak = 0.0
         var inBurst = false
+        var burstStartTs = -100.0
         var lastActiveTs = -100.0
 
         for s in samples {
             let mag = abs(Vec3(x: s.rx, y: s.ry, z: s.rz).dot(axis))
             if mag >= minPeak {
-                if !inBurst && (s.ts - lastActiveTs) >= 0.25 {
+                if !inBurst && (s.ts - lastActiveTs) >= 0.22 {
                     inBurst = true
+                    burstStartTs = s.ts
                     currentPeak = mag
                 } else if inBurst {
                     currentPeak = max(currentPeak, mag)
+                    // Support continuous unpaused repetitions (e.g. continuous left-right-left-right shakes)
+                    if (s.ts - burstStartTs) >= 0.55 {
+                        peaks.append(currentPeak)
+                        burstStartTs = s.ts
+                        currentPeak = mag
+                    }
                 }
                 lastActiveTs = s.ts
-            } else if inBurst && (s.ts - lastActiveTs) >= 0.22 {
+            } else if inBurst && (s.ts - lastActiveTs) >= 0.20 {
                 peaks.append(currentPeak)
                 currentPeak = 0
                 inBurst = false
@@ -390,6 +398,7 @@ public final class CalibrationSessionEngine: @unchecked Sendable {
 
     private var stepStartTs: Double?
     private var inBurst: Bool = false
+    private var burstStartTs: Double = -100
     private var lastActiveTs: Double = -100
     private var completedBursts: Int = 0
     private var sandboxDetector: HeadGestureDetector
@@ -412,6 +421,7 @@ public final class CalibrationSessionEngine: @unchecked Sendable {
         shakeSamples.removeAll()
         stepStartTs = nil
         inBurst = false
+        burstStartTs = -100
         lastActiveTs = -100
         completedBursts = 0
         sandboxFeedback = .none
@@ -504,17 +514,28 @@ public final class CalibrationSessionEngine: @unchecked Sendable {
         let mag = Vec3(x: sample.rx, y: sample.ry, z: sample.rz).magnitude
         let burstThreshold = 0.85
 
+        var repCompleted = false
         if mag >= burstThreshold {
-            if !inBurst && (sample.ts - lastActiveTs) >= 0.28 {
+            if !inBurst && (sample.ts - lastActiveTs) >= 0.25 {
                 inBurst = true
+                burstStartTs = sample.ts
+            } else if inBurst && (sample.ts - burstStartTs) >= 0.55 {
+                // Continuous unpaused repetition (e.g. continuous left-right shakes)
+                burstStartTs = sample.ts
+                repCompleted = true
             }
             lastActiveTs = sample.ts
-        } else if inBurst && (sample.ts - lastActiveTs) >= 0.22 {
+        } else if inBurst && (sample.ts - lastActiveTs) >= 0.20 {
             inBurst = false
+            repCompleted = true
+        }
+
+        if repCompleted {
             completedBursts += 1
             if isNod {
                 if completedBursts >= targetRepetitions {
                     completedBursts = 0
+                    inBurst = false
                     lastActiveTs = -100
                     step = .shake(completed: 0, target: targetRepetitions)
                     return [.burstRecorded(step: .nod(completed: targetRepetitions, target: targetRepetitions)), .stepEntered(step)]

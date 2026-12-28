@@ -266,4 +266,28 @@ struct GestureCalibrationTests {
         #expect(sawBobIgnored)
         #expect(!falseTrigger)
     }
+
+    @Test func continuousUnpausedShakesCompleteCalibrationWithoutStalling() {
+        let engine = CalibrationSessionEngine(stillnessDuration: 2.0, targetRepetitions: 3)
+
+        let still = makeSamples(startTs: 0, count: 110) { _ in Vec3(x: 0.02, y: 0.01, z: 0.02) }
+        for s in still { _ = engine.ingest(s) }
+
+        let nods = makeGestureSequence(startTs: 3.0, axis: .unitX, amplitude: 2.2, repetitions: 3)
+        for s in nods { _ = engine.ingest(s) }
+
+        // Continuous sinusoidal left-right shakes for 2.0s with ZERO quiet pauses between cycles
+        let continuousShakes = makeSamples(startTs: 7.0, count: 100) { i in
+            let t = Double(i) / 50.0
+            return Vec3(x: 0, y: 0, z: sin(t * 2.0 * .pi * 1.8) * 2.8)
+        }
+        var fittedProfile: GestureCalibrationProfile?
+        for s in continuousShakes {
+            for ev in engine.ingest(s) {
+                if case .profileFitted(let p) = ev { fittedProfile = p }
+            }
+        }
+        #expect(fittedProfile != nil)
+        #expect(fittedProfile?.isPersonalized == true)
+    }
 }
