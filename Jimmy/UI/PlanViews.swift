@@ -260,6 +260,7 @@ private struct BlockConfigSheet: View {
     @Binding var block: ExerciseBlock
     @Environment(\.dismiss) private var dismiss
     @State private var loadText: String = ""
+    @State private var hasLoadedInitialLoad = false
 
     var body: some View {
         NavigationStack {
@@ -318,6 +319,7 @@ private struct BlockConfigSheet: View {
                             .multilineTextAlignment(.trailing)
                             .frame(width: 100)
                             .onChange(of: loadText) { _, newValue in
+                                guard hasLoadedInitialLoad else { return }
                                 if let val = Double(newValue), val > 0 {
                                     block.loadKg = val
                                 } else {
@@ -341,10 +343,9 @@ private struct BlockConfigSheet: View {
             }
             .onAppear {
                 if let load = block.loadKg, load > 0 {
-                    loadText = load.truncatingRemainder(dividingBy: 1) == 0
-                        ? String(format: "%.0f", load)
-                        : String(format: "%.1f", load)
+                    loadText = load.formatted(.number.precision(.fractionLength(0...2)))
                 }
+                hasLoadedInitialLoad = true
             }
         }
         .presentationDetents([.medium])
