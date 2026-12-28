@@ -202,7 +202,11 @@ public final class WorkoutCoordinator {
         if let files = imuRecorder.stopSession() {
             lastExportedFiles = files
             recordedSampleCount = files.sampleCount
-            appendLog("IMU saved: \(files.sampleCount) samples (\(files.csvURL.lastPathComponent))")
+            if let err = files.writeErrorMessage {
+                appendLog("IMU saved with write error (\(err)): \(files.sampleCount) written, \(files.droppedSampleCount) dropped")
+            } else {
+                appendLog("IMU saved: \(files.sampleCount) samples (\(files.csvURL.lastPathComponent))")
+            }
         }
     }
 
