@@ -163,6 +163,9 @@ public final class WorkoutStateMachine: @unchecked Sendable {
         restDurationSeconds = 0
         hasEmitted15sWarning = false
         isExtraRestActive = false
+        pauseReason = nil
+        pausedFromPhase = nil
+        pausedAt = nil
         clearUndo()
         return [.completionUndone(steps[prevIndex])]
     }
@@ -217,6 +220,7 @@ public final class WorkoutStateMachine: @unchecked Sendable {
         } else {
             phase = .completed
             phaseStartedAt = now
+            isExtraRestActive = false
             return [.exerciseSkipped(skippedName: skippedName, nextStep: nil), .workoutCompleted]
         }
     }
@@ -232,7 +236,7 @@ public final class WorkoutStateMachine: @unchecked Sendable {
                 hasEmitted15sWarning = false
             }
             return [.restExtended(addedSeconds: seconds, totalRemaining: remaining)]
-        case .ready:
+        case .ready where stepIndex > 0:
             phase = .rest
             phaseStartedAt = now
             restDurationSeconds = seconds

@@ -11,6 +11,8 @@ public struct JimmyActivityAttributes: ActivityAttributes {
         public var extraRestSeconds: Int
         public var timerStartDate: Date?
         public var timerEndDate: Date?
+        public var isCountdown: Bool
+        public var isExtraRest: Bool
         public var pauseReason: PauseReason?
         public var isResponseWindowOpen: Bool
 
@@ -23,6 +25,8 @@ public struct JimmyActivityAttributes: ActivityAttributes {
             extraRestSeconds: Int,
             timerStartDate: Date? = nil,
             timerEndDate: Date? = nil,
+            isCountdown: Bool = false,
+            isExtraRest: Bool = false,
             pauseReason: PauseReason? = nil,
             isResponseWindowOpen: Bool = false
         ) {
@@ -34,6 +38,8 @@ public struct JimmyActivityAttributes: ActivityAttributes {
             self.extraRestSeconds = extraRestSeconds
             self.timerStartDate = timerStartDate
             self.timerEndDate = timerEndDate
+            self.isCountdown = isCountdown
+            self.isExtraRest = isExtraRest
             self.pauseReason = pauseReason
             self.isResponseWindowOpen = isResponseWindowOpen
         }
@@ -43,9 +49,9 @@ public struct JimmyActivityAttributes: ActivityAttributes {
             case .rest:
                 return Self.formatSeconds(countdownSeconds)
             case .ready:
-                return extraRestSeconds > 0 ? "+\(Self.formatSeconds(extraRestSeconds))" : "Ready"
+                return isExtraRest ? "+\(Self.formatSeconds(extraRestSeconds))" : "Ready"
             case .active:
-                return countdownSeconds > 0 ? Self.formatSeconds(countdownSeconds) : (targetBadge.isEmpty ? "Active" : targetBadge)
+                return countdownSeconds > 0 ? Self.formatSeconds(countdownSeconds) : "0:00"
             case .paused:
                 return "Paused"
             case .completed:

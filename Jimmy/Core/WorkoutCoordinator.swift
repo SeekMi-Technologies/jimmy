@@ -17,7 +17,15 @@ public final class WorkoutCoordinator {
     public let motionEngine = HeadphoneMotionEngine()
     public let gestureDetector = HeadGestureDetector()
     public let imuRecorder: IMURecorder
-    public let liveActivity = LiveActivityManager()
+    public let liveActivity: any LiveActivityClient
+
+    private struct LiveActivitySyncKey: Equatable {
+        let phase: WorkoutPhase
+        let stepID: UUID?
+        let isExtraRest: Bool
+        let pauseReason: PauseReason?
+    }
+    private var lastLiveActivitySyncKey: LiveActivitySyncKey?
 
     public private(set) var plans: [WorkoutPlan] = []
     public private(set) var history: [WorkoutSessionSummary] = []
@@ -62,6 +70,7 @@ public final class WorkoutCoordinator {
         historyStore: WorkoutHistoryStoring = JSONWorkoutHistoryStore(),
         calibrationStore: GestureCalibrationStoring = JSONGestureCalibrationStore(),
         imuRecorder: IMURecorder = IMURecorder(),
+        liveActivity: any LiveActivityClient = LiveActivityManager(),
         voiceEngine: CoachVoiceProviding? = nil
     ) {
         self.catalog = catalog
@@ -69,6 +78,7 @@ public final class WorkoutCoordinator {
         self.historyStore = historyStore
         self.calibrationStore = calibrationStore
         self.imuRecorder = imuRecorder
+        self.liveActivity = liveActivity
         self.voiceEngine = voiceEngine ?? SystemCoachVoiceEngine(audioEngine: self.audioEngine)
         self.snapshot = stateMachine.snapshot(now: Date())
         wireCallbacks()
@@ -279,8 +289,10 @@ public final class WorkoutCoordinator {
 
         let events = stateMachine.startWorkout(blocks: blocks, now: Date())
         handleEvents(events)
-        refreshSnapshot()
-        liveActivity.start(with: makeContentState(), title: name)
+        let now = Date()
+        snapshot = stateMachine.snapshot(now: now)
+        lastLiveActivitySyncKey = makeSyncKey(for: snapshot)
+        liveActivity.start(with: makeContentState(now: now), title: name)
         startTickLoop()
     }
 
@@ -682,35 +694,57 @@ public final class WorkoutCoordinator {
         }
     }
 
+    private func makeSyncKey(for snap: WorkoutStateSnapshot) -> LiveActivitySyncKey {
+        LiveActivitySyncKey(
+            phase: snap.phase,
+            stepID: snap.currentStep?.id,
+            isExtraRest: snap.isExtraRestActive,
+            pauseReason: snap.pauseReason
+        )
+    }
+
     private func refreshSnapshot(forceLiveActivity: Bool = false) {
         let now = Date()
         snapshot = stateMachine.snapshot(now: now)
-        // Push Live Activity updates only on actual state transitions; Dynamic Island renders
-        // countdown / extra-rest clocks natively at 60fps via timerInterval without polling spam.
-        if forceLiveActivity {
+        let key = makeSyncKey(for: snapshot)
+        // Guarantee Live Activity stays strictly in lock-step on EVERY state transition
+        // (phase, set, extra-rest, or pause reason change), plus explicit forced updates (e.g. +1m rest).
+        if forceLiveActivity || key != lastLiveActivitySyncKey {
+            lastLiveActivitySyncKey = key
             lastLiveActivityUpdate = now
             liveActivity.update(with: makeContentState(now: now))
         }
     }
 
-    private func makeContentState(now: Date = Date()) -> JimmyActivityAttributes.ContentState {
+    public func makeContentState(now: Date = Date()) -> JimmyActivityAttributes.ContentState {
         let step = snapshot.currentStep
         let showsCountdown = snapshot.phase == .rest
             || (snapshot.phase == .active && step?.kind == .timed)
 
         let timerStart: Date?
         let timerEnd: Date?
+        let isCountdown: Bool
+        let isExtraRest = snapshot.phase == .ready && snapshot.isExtraRestActive
+
         if showsCountdown && snapshot.remainingSeconds > 0 {
             timerStart = now
             timerEnd = now.addingTimeInterval(TimeInterval(snapshot.remainingSeconds))
-        } else if snapshot.phase == .ready && snapshot.isExtraRestActive {
+            isCountdown = true
+        } else if snapshot.phase == .active {
+            // Rep-based ACTIVE set: native SpringBoard count-up elapsed clock.
+            let elapsedStart = now.addingTimeInterval(-TimeInterval(snapshot.elapsedSeconds))
+            timerStart = elapsedStart
+            timerEnd = elapsedStart.addingTimeInterval(3600)
+            isCountdown = false
+        } else if isExtraRest {
             let extraStart = now.addingTimeInterval(-TimeInterval(snapshot.extraRestSeconds))
             timerStart = extraStart
-            // Bounded 1-hour closed range so ActivityKit renders a smooth 60fps count-up timer on both Dynamic Island & Lock Screen.
             timerEnd = extraStart.addingTimeInterval(3600)
+            isCountdown = false
         } else {
             timerStart = nil
             timerEnd = nil
+            isCountdown = false
         }
 
         return JimmyActivityAttributes.ContentState(
@@ -722,6 +756,8 @@ public final class WorkoutCoordinator {
             extraRestSeconds: snapshot.extraRestSeconds,
             timerStartDate: timerStart,
             timerEndDate: timerEnd,
+            isCountdown: isCountdown,
+            isExtraRest: isExtraRest,
             pauseReason: snapshot.pauseReason,
             isResponseWindowOpen: snapshot.phase == .ready || snapshot.phase == .paused
         )

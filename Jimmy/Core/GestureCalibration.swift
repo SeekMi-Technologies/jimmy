@@ -433,6 +433,8 @@ public final class CalibrationSessionEngine: @unchecked Sendable {
         stillSamples.removeAll()
         nodSamples.removeAll()
         shakeSamples.removeAll()
+        activeProfile = .defaultAirPods4
+        sandboxDetector = HeadGestureDetector(profile: .defaultAirPods4)
         stepStartTs = nil
         inBurst = false
         burstStartTs = -100
