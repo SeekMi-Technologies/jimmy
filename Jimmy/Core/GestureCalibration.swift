@@ -189,6 +189,12 @@ public enum GestureCalibrator {
 
         let nodThreshold = clamp(max(medianNod * 0.65, noiseFloor * 4.0), min: 0.75, max: 2.50)
         let shakeThreshold = clamp(max(medianShake * 0.65, noiseFloor * 4.0), min: 1.00, max: 3.50)
+        guard medianNod >= nodThreshold * 1.15 else {
+            throw GestureCalibrationError.insufficientNodSamples
+        }
+        guard medianShake >= shakeThreshold * 1.15 else {
+            throw GestureCalibrationError.insufficientShakeSamples
+        }
         let nodMaxCross = clamp(max(nodThreshold * 0.88, 0.90), min: 0.90, max: 2.00)
         let shakeMaxCross = clamp(max(shakeThreshold * 0.75, 1.10), min: 1.10, max: 2.40)
 

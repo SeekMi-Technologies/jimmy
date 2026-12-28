@@ -164,6 +164,12 @@ struct GestureCalibrationTests {
         #expect(throws: GestureCalibrationError.self) {
             _ = try GestureCalibrator.fit(stillSamples: cleanStill, nodSamples: nods, shakeSamples: nods)
         }
+
+        // Ultra-gentle shakes below minimum detectable threshold (< 1.0 rad/s) must be rejected
+        let weakShakes = makeGestureSequence(startTs: 6.0, axis: .unitZ, amplitude: 0.85, repetitions: 3)
+        #expect(throws: GestureCalibrationError.insufficientShakeSamples) {
+            _ = try GestureCalibrator.fit(stillSamples: cleanStill, nodSamples: nods, shakeSamples: weakShakes)
+        }
     }
 
     @Test func calibrationStoreRoundTripsAndClearsProfile() throws {
