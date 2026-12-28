@@ -77,10 +77,10 @@ public final class AudioKeepAliveEngine: NSObject {
 
     /// Plays a 0.2-0.3s synthesized chime mixed cleanly over music without ducking.
     public func playChime(_ kind: ChimeKind) {
-        if !isKeepAliveRunning {
+        if !isKeepAliveRunning || !engine.isRunning {
             startKeepAlive()
         }
-        guard let buffer = makeChimeBuffer(kind: kind) else { return }
+        guard engine.isRunning, let buffer = makeChimeBuffer(kind: kind) else { return }
         if !chimePlayer.isPlaying {
             chimePlayer.play()
         }
@@ -296,6 +296,26 @@ public final class AudioKeepAliveEngine: NSObject {
                     }
                 default:
                     break
+                }
+            }
+        }
+
+        nc.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: engine,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isKeepAliveRunning else { return }
+                self.refreshRouteDescription()
+                do {
+                    if !self.engine.isRunning {
+                        try self.engine.start()
+                        self.onLog?("Audio engine restarted after hardware configuration change")
+                    }
+                } catch {
+                    self.isKeepAliveRunning = false
+                    self.onLog?("Audio engine restart failed after configuration change: \(error.localizedDescription)")
                 }
             }
         }
