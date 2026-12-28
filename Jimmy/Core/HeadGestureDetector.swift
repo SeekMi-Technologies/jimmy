@@ -1,0 +1,247 @@
+import Foundation
+
+public struct IMUSample: Codable, Sendable, Equatable {
+    public let ts: Double
+    public let pitch: Double
+    public let roll: Double
+    public let yaw: Double
+    public let rx: Double
+    public let ry: Double
+    public let rz: Double
+    public let gx: Double
+    public let gy: Double
+    public let gz: Double
+    public let ax: Double
+    public let ay: Double
+    public let az: Double
+    public let label: String
+
+    public init(
+        ts: Double,
+        pitch: Double,
+        roll: Double,
+        yaw: Double,
+        rx: Double,
+        ry: Double,
+        rz: Double,
+        gx: Double,
+        gy: Double,
+        gz: Double,
+        ax: Double,
+        ay: Double,
+        az: Double,
+        label: String
+    ) {
+        self.ts = ts
+        self.pitch = pitch
+        self.roll = roll
+        self.yaw = yaw
+        self.rx = rx
+        self.ry = ry
+        self.rz = rz
+        self.gx = gx
+        self.gy = gy
+        self.gz = gz
+        self.ax = ax
+        self.ay = ay
+        self.az = az
+        self.label = label
+    }
+
+    public var csvRow: String {
+        String(
+            format: "%.4f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%@",
+            ts, pitch, roll, yaw, rx, ry, rz, gx, gy, gz, ax, ay, az, label
+        )
+    }
+
+    public static let csvHeader = "ts,pitch,roll,yaw,rx,ry,rz,gx,gy,gz,ax,ay,az,label"
+}
+
+public enum HeadGestureEvent: Equatable, Sendable {
+    case singleNod
+    case doubleNod
+    case shake
+}
+
+public struct HeadGestureConfig: Sendable, Equatable {
+    /// Minimum pitch angular velocity (rad/s) to consider a crisp nod pulse.
+    public var nodPeakThreshold: Double = 1.8
+    /// Maximum cross-axis yaw velocity (rad/s) during a nod pulse.
+    public var nodMaxCrossAxis: Double = 1.2
+    /// Biphasic reversal window for a single nod (down then up) in seconds.
+    public var nodReversalWindow: Double = 0.45
+    /// Time window between two nod pulses to qualify as a deliberate double-nod.
+    public var doubleNodMinGap: Double = 0.18
+    public var doubleNodMaxGap: Double = 1.00
+    /// Minimum yaw angular velocity (rad/s) to consider a crisp shake pulse.
+    public var shakePeakThreshold: Double = 2.2
+    /// Maximum cross-axis pitch velocity (rad/s) during a shake pulse.
+    public var shakeMaxCrossAxis: Double = 1.4
+    /// Reversal window for left-right shake in seconds.
+    public var shakeReversalWindow: Double = 0.55
+    /// Cooldown after emitting a gesture to prevent duplicate fires.
+    public var cooldownSeconds: Double = 0.65
+    /// If >= this many nod-like pulses occur in the lookback window, treat as music-vibe head bobbing and suppress.
+    public var vibeLookbackSeconds: Double = 3.0
+    public var vibePulseSuppressThreshold: Int = 3
+
+    public init() {}
+}
+
+/// Detects crisp AirPods head gestures while rejecting rhythmic music-vibe head bobbing.
+/// Single nod/shake is gated by `isResponseWindowOpen` or `isUndoWindowOpen`.
+public final class HeadGestureDetector: @unchecked Sendable {
+    public var config: HeadGestureConfig
+
+    private var nodPhaseSign: Int = 0
+    private var nodPhaseStartTs: Double = -10
+    private var shakePhaseSign: Int = 0
+    private var shakePhaseStartTs: Double = -10
+
+    private var recentNodPulseTimestamps: [Double] = []
+    private var lastEmittedTs: Double = -10
+    private var lastShakeEmittedTs: Double = -10
+
+    public init(config: HeadGestureConfig = HeadGestureConfig()) {
+        self.config = config
+    }
+
+    public func reset() {
+        nodPhaseSign = 0
+        nodPhaseStartTs = -10
+        shakePhaseSign = 0
+        shakePhaseStartTs = -10
+        recentNodPulseTimestamps.removeAll()
+        lastEmittedTs = -10
+        lastShakeEmittedTs = -10
+    }
+
+    public func process(
+        sample: IMUSample,
+        isResponseWindowOpen: Bool,
+        isActiveSet: Bool,
+        isUndoWindowOpen: Bool
+    ) -> HeadGestureEvent? {
+        let ts = sample.ts
+        recentNodPulseTimestamps.removeAll { ts - $0 > config.vibeLookbackSeconds }
+
+        // 1. Detect shake (left-right yaw reversal) when in response window or 3s undo window.
+        if (isResponseWindowOpen || isUndoWindowOpen) && (ts - lastShakeEmittedTs >= config.cooldownSeconds) {
+            if let shakeEvent = detectShake(sample: sample) {
+                lastShakeEmittedTs = ts
+                lastEmittedTs = ts
+                nodPhaseSign = 0
+                return shakeEvent
+            }
+        } else {
+            shakePhaseSign = 0
+        }
+
+        // 2. Detect nod pulse (biphasic pitch velocity reversal).
+        guard detectNodPulse(sample: sample) else {
+            return nil
+        }
+
+        // Prevent counting a single nod twice within 180ms.
+        if let lastPulse = recentNodPulseTimestamps.last, (ts - lastPulse) < config.doubleNodMinGap {
+            return nil
+        }
+
+        let priorPulses = recentNodPulseTimestamps
+        recentNodPulseTimestamps.append(ts)
+
+        // Reject continuous rhythmic head-bobbing (music vibe): 3+ pulses in 3s window.
+        if priorPulses.count >= config.vibePulseSuppressThreshold {
+            return nil
+        }
+
+        guard ts - lastEmittedTs >= config.cooldownSeconds else {
+            return nil
+        }
+
+        // 3. In active set: require a deliberate double-nod within 1.0s (and not continuous vibe).
+        if isActiveSet {
+            if let prev = priorPulses.last {
+                let gap = ts - prev
+                if gap >= config.doubleNodMinGap && gap <= config.doubleNodMaxGap && priorPulses.count == 1 {
+                    lastEmittedTs = ts
+                    recentNodPulseTimestamps.removeAll()
+                    return .doubleNod
+                }
+            }
+            return nil
+        }
+
+        // 4. Outside active set: single nod is ONLY valid inside an explicit response window.
+        if isResponseWindowOpen {
+            lastEmittedTs = ts
+            recentNodPulseTimestamps.removeAll()
+            return .singleNod
+        }
+
+        return nil
+    }
+
+    private func detectNodPulse(sample: IMUSample) -> Bool {
+        let ts = sample.ts
+        let rx = sample.rx
+        let absRy = abs(sample.ry)
+
+        if absRy > config.nodMaxCrossAxis {
+            nodPhaseSign = 0
+            return false
+        }
+
+        if nodPhaseSign != 0 && (ts - nodPhaseStartTs) > config.nodReversalWindow {
+            nodPhaseSign = 0
+        }
+
+        if nodPhaseSign == 0 {
+            if abs(rx) >= config.nodPeakThreshold {
+                nodPhaseSign = rx > 0 ? 1 : -1
+                nodPhaseStartTs = ts
+            }
+            return false
+        } else {
+            let oppositeThreshold = config.nodPeakThreshold * 0.75
+            if (nodPhaseSign == 1 && rx <= -oppositeThreshold) ||
+               (nodPhaseSign == -1 && rx >= oppositeThreshold) {
+                nodPhaseSign = 0
+                return true
+            }
+            return false
+        }
+    }
+
+    private func detectShake(sample: IMUSample) -> HeadGestureEvent? {
+        let ts = sample.ts
+        let ry = sample.ry
+        let absRx = abs(sample.rx)
+
+        if absRx > config.shakeMaxCrossAxis {
+            shakePhaseSign = 0
+            return nil
+        }
+
+        if shakePhaseSign != 0 && (ts - shakePhaseStartTs) > config.shakeReversalWindow {
+            shakePhaseSign = 0
+        }
+
+        if shakePhaseSign == 0 {
+            if abs(ry) >= config.shakePeakThreshold {
+                shakePhaseSign = ry > 0 ? 1 : -1
+                shakePhaseStartTs = ts
+            }
+            return nil
+        } else {
+            let oppositeThreshold = config.shakePeakThreshold * 0.75
+            if (shakePhaseSign == 1 && ry <= -oppositeThreshold) ||
+               (shakePhaseSign == -1 && ry >= oppositeThreshold) {
+                shakePhaseSign = 0
+                return .shake
+            }
+            return nil
+        }
+    }
+}
