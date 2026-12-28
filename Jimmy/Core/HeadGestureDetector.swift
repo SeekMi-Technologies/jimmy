@@ -165,6 +165,11 @@ public final class HeadGestureDetector: @unchecked Sendable {
                 return nil
             }
 
+            // Do not pollute rhythmic-bobbing history with a nod that falls inside post-shake cooldown.
+            if ts - lastShakeEmittedTs < config.cooldownSeconds {
+                return nil
+            }
+
             let priorPulses = recentNodPulseTimestamps
             recentNodPulseTimestamps.append(ts)
 
