@@ -237,7 +237,7 @@ public final class HeadphoneMotionEngine: NSObject {
         case .shake:
             appendSamples(count: 8, tag: "shake")
             appendShakePulse(tag: "shake")
-            appendSamples(count: 12, tag: "shake")
+            appendSamples(count: 20, tag: "shake")
         case .musicVibe:
             // 6 rhythmic head-bobs spaced ~0.46s apart (130 BPM)
             for _ in 0..<6 {

@@ -41,7 +41,7 @@ public final class WorkoutCoordinator {
 
     /// Minimum active-set duration before an isolated single-nod can complete the set,
     /// preventing residual head motion immediately after starting a set from finishing it prematurely.
-    public var activeSetNodGuardSeconds: Double = 3.5
+    public var activeSetNodGuardSeconds: Double = 1.5
 
     private var tickTask: Task<Void, Never>?
     private var completionTeardownTask: Task<Void, Never>?
@@ -536,7 +536,7 @@ public final class WorkoutCoordinator {
                 audioEngine.playChime(.setDone)
                 if rest > 0 {
                     voiceEngine.speak(CoachCueFormatter.restStarted(seconds: rest))
-                    appendLog("Entered rest: \(rest)s (shake within 3s to undo)")
+                    appendLog("Entered rest: \(rest)s (shake within 8s to undo)")
                 }
             case .completionUndone(let step):
                 completedSetsCount = max(0, completedSetsCount - 1)

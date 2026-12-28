@@ -187,12 +187,12 @@ public enum GestureCalibrator {
         let medianNod = median(nodPeaks)
         let medianShake = median(shakePeaks)
 
-        let nodThreshold = clamp(max(medianNod * 0.65, noiseFloor * 4.0), min: 0.75, max: 2.50)
-        let shakeThreshold = clamp(max(medianShake * 0.65, noiseFloor * 4.0), min: 1.00, max: 3.50)
-        guard medianNod >= nodThreshold * 1.15 else {
+        let nodThreshold = clamp(max(medianNod * 0.62, noiseFloor * 3.5), min: 0.70, max: 2.50)
+        let shakeThreshold = clamp(max(medianShake * 0.62, noiseFloor * 3.5), min: 0.90, max: 3.50)
+        guard medianNod >= nodThreshold * 1.12 else {
             throw GestureCalibrationError.insufficientNodSamples
         }
-        guard medianShake >= shakeThreshold * 1.15 else {
+        guard medianShake >= shakeThreshold * 1.12 else {
             throw GestureCalibrationError.insufficientShakeSamples
         }
         let nodMaxCross = clamp(max(nodThreshold * 0.88, 0.90), min: 0.90, max: 2.00)
@@ -375,7 +375,6 @@ public enum SandboxFeedback: Equatable, Sendable {
     case none
     case nodDetected
     case shakeDetected
-    case bobbingIgnored
 }
 
 public enum CalibrationTransitionEvent: Equatable, Sendable {
@@ -403,6 +402,8 @@ public final class CalibrationSessionEngine: @unchecked Sendable {
     public private(set) var latestProjection: (nod: Double, shake: Double) = (0, 0)
     public private(set) var activeProfile: GestureCalibrationProfile
     public private(set) var sandboxFeedback: SandboxFeedback = .none
+    public private(set) var isCoolingDown: Bool = false
+    public private(set) var canRetryShakeOnly: Bool = false
 
     private var stillSamples: [IMUSample] = []
     private var nodSamples: [IMUSample] = []
@@ -410,12 +411,12 @@ public final class CalibrationSessionEngine: @unchecked Sendable {
 
     private var stepStartTs: Double?
     private var inBurst: Bool = false
-    private var hasSplitBurst: Bool = false
     private var burstStartTs: Double = -100
     private var lastActiveTs: Double = -100
+    private var cooldownUntilTs: Double = -100
+    private var transitionHoldUntilTs: Double = -100
     private var completedBursts: Int = 0
     private var sandboxDetector: HeadGestureDetector
-    private var recentSandboxPulses: [Double] = []
 
     public init(
         initialProfile: GestureCalibrationProfile = .defaultAirPods4,
@@ -434,13 +435,30 @@ public final class CalibrationSessionEngine: @unchecked Sendable {
         shakeSamples.removeAll()
         stepStartTs = nil
         inBurst = false
-        hasSplitBurst = false
         burstStartTs = -100
         lastActiveTs = -100
+        cooldownUntilTs = -100
+        transitionHoldUntilTs = -100
         completedBursts = 0
+        isCoolingDown = false
+        canRetryShakeOnly = false
         sandboxFeedback = .none
-        recentSandboxPulses.removeAll()
         step = .still(progress: 0)
+        return .stepEntered(step)
+    }
+
+    public func retryShakeStep() -> CalibrationTransitionEvent {
+        guard canRetryShakeOnly else { return restart() }
+        shakeSamples.removeAll()
+        inBurst = false
+        burstStartTs = -100
+        lastActiveTs = -100
+        cooldownUntilTs = -100
+        transitionHoldUntilTs = -100
+        completedBursts = 0
+        isCoolingDown = false
+        canRetryShakeOnly = false
+        step = .shake(completed: 0, target: targetRepetitions)
         return .stepEntered(step)
     }
 
@@ -448,7 +466,8 @@ public final class CalibrationSessionEngine: @unchecked Sendable {
         activeProfile = profile
         sandboxDetector = HeadGestureDetector(profile: profile)
         sandboxFeedback = .none
-        recentSandboxPulses.removeAll()
+        isCoolingDown = false
+        canRetryShakeOnly = false
         step = .sandbox(profile)
         return .stepEntered(step)
     }
@@ -508,8 +527,12 @@ public final class CalibrationSessionEngine: @unchecked Sendable {
 
             stepStartTs = nil
             inBurst = false
+            burstStartTs = -100
             lastActiveTs = -100
+            cooldownUntilTs = -100
+            transitionHoldUntilTs = sample.ts + 0.45
             completedBursts = 0
+            isCoolingDown = true
             step = .nod(completed: 0, target: targetRepetitions)
             return [.stepEntered(step)]
         } else {
@@ -519,6 +542,12 @@ public final class CalibrationSessionEngine: @unchecked Sendable {
     }
 
     private func processRepetition(_ sample: IMUSample, isNod: Bool) -> [CalibrationTransitionEvent] {
+        // Drop transition-buffer samples so tail motion from the previous step never contaminates PCA.
+        if sample.ts < transitionHoldUntilTs {
+            isCoolingDown = true
+            return []
+        }
+
         if isNod {
             nodSamples.append(sample)
         } else {
@@ -526,27 +555,38 @@ public final class CalibrationSessionEngine: @unchecked Sendable {
         }
 
         let mag = Vec3(x: sample.rx, y: sample.ry, z: sample.rz).magnitude
-        let burstThreshold = 0.85
+
+        // Paced cooldown between individual repetitions to prevent 1 nod/shake from double-counting.
+        if sample.ts < cooldownUntilTs {
+            isCoolingDown = true
+            if mag >= 0.70 {
+                lastActiveTs = sample.ts
+            }
+            return []
+        }
+        isCoolingDown = false
+
+        let burstThreshold = 1.10
+        let quietThreshold = 0.65
+        let settleRequired = 0.28
 
         var repCompleted = false
         if mag >= burstThreshold {
-            if !inBurst && (sample.ts - lastActiveTs) >= 0.25 {
+            if !inBurst {
                 inBurst = true
-                hasSplitBurst = false
                 burstStartTs = sample.ts
-            } else if inBurst && (sample.ts - burstStartTs) >= 0.55 {
-                // Continuous unpaused repetition (e.g. continuous left-right shakes)
+            } else if !isNod && (sample.ts - burstStartTs) >= 0.95 {
+                // Allow continuous unpaused left-right shakes to advance without stalling.
                 burstStartTs = sample.ts
-                hasSplitBurst = true
                 repCompleted = true
             }
             lastActiveTs = sample.ts
-        } else if inBurst && (sample.ts - lastActiveTs) >= 0.20 {
-            if !hasSplitBurst || (lastActiveTs - burstStartTs) >= 0.25 {
-                repCompleted = true
-            }
+        } else if mag >= quietThreshold && inBurst {
+            // Keep extending the active window while the return swing is still finishing.
+            lastActiveTs = sample.ts
+        } else if inBurst && (sample.ts - lastActiveTs) >= settleRequired {
             inBurst = false
-            hasSplitBurst = false
+            repCompleted = true
         }
 
         if repCompleted {
@@ -555,11 +595,17 @@ public final class CalibrationSessionEngine: @unchecked Sendable {
                 if completedBursts >= targetRepetitions {
                     completedBursts = 0
                     inBurst = false
-                    hasSplitBurst = false
+                    burstStartTs = -100
                     lastActiveTs = -100
+                    cooldownUntilTs = -100
+                    // 1.0s transition guard before recording shake samples so nod tail never leaks into shake PCA.
+                    transitionHoldUntilTs = sample.ts + 1.0
+                    isCoolingDown = true
                     step = .shake(completed: 0, target: targetRepetitions)
                     return [.burstRecorded(step: .nod(completed: targetRepetitions, target: targetRepetitions)), .stepEntered(step)]
                 } else {
+                    cooldownUntilTs = sample.ts + 0.85
+                    isCoolingDown = true
                     step = .nod(completed: completedBursts, target: targetRepetitions)
                     return [.burstRecorded(step: step)]
                 }
@@ -574,6 +620,8 @@ public final class CalibrationSessionEngine: @unchecked Sendable {
                         activeProfile = fitted
                         sandboxDetector = HeadGestureDetector(profile: fitted)
                         sandboxFeedback = .none
+                        isCoolingDown = false
+                        canRetryShakeOnly = false
                         step = .sandbox(fitted)
                         return [
                             .burstRecorded(step: .shake(completed: targetRepetitions, target: targetRepetitions)),
@@ -582,10 +630,14 @@ public final class CalibrationSessionEngine: @unchecked Sendable {
                         ]
                     } catch {
                         let msg = error.localizedDescription
+                        isCoolingDown = false
+                        canRetryShakeOnly = true
                         step = .failed(msg)
                         return [.failed(msg)]
                     }
                 } else {
+                    cooldownUntilTs = sample.ts + 0.75
+                    isCoolingDown = true
                     step = .shake(completed: completedBursts, target: targetRepetitions)
                     return [.burstRecorded(step: step)]
                 }
@@ -595,30 +647,11 @@ public final class CalibrationSessionEngine: @unchecked Sendable {
     }
 
     private func processSandbox(_ sample: IMUSample) -> [CalibrationTransitionEvent] {
-        let proj = activeProfile.project(sample: sample)
-        recentSandboxPulses.removeAll { sample.ts - $0 > 1.8 }
-        if abs(proj.nod) >= activeProfile.nodPeakThreshold {
-            if let last = recentSandboxPulses.last {
-                if sample.ts - last >= 0.25 {
-                    recentSandboxPulses.append(sample.ts)
-                }
-            } else {
-                recentSandboxPulses.append(sample.ts)
-            }
-        }
-
         if let event = sandboxDetector.process(sample: sample, allowNod: true, allowShake: true) {
             let fb: SandboxFeedback = (event == .nod) ? .nodDetected : .shakeDetected
             sandboxFeedback = fb
-            recentSandboxPulses.removeAll()
             return [.sandboxEvent(fb)]
         }
-
-        if recentSandboxPulses.count >= 3 && sandboxFeedback != .bobbingIgnored {
-            sandboxFeedback = .bobbingIgnored
-            return [.sandboxEvent(.bobbingIgnored)]
-        }
-
         return []
     }
 }

@@ -67,22 +67,12 @@ public enum HeadGestureEvent: Equatable, Sendable {
 }
 
 public struct HeadGestureConfig: Sendable, Equatable {
-    /// Minimum pitch angular velocity (rad/s) for a deliberate downward nod (calibrated on AirPods 4 @ 50Hz).
+    /// Minimum pitch angular velocity (rad/s) for a deliberate nod (calibrated on AirPods 4 @ 50Hz).
     public var nodPeakThreshold: Double = 1.35
     /// Maximum cross-axis yaw/roll velocity (rad/s) during a gentle nod pulse.
     public var nodMaxCrossAxis: Double = 1.2
-    /// Biphasic reversal window for a single nod (down then up) in seconds.
-    public var nodReversalWindow: Double = 0.45
-    /// Minimum gap between distinct nod pulses to avoid double-counting one nod.
-    public var nodMinPulseGap: Double = 0.18
-    /// Brief settle period after a nod's return swing before enforcing multi-axis stillness.
-    public var isolatedNodSettleSeconds: Double = 0.16
-    /// Quiet period after an isolated nod to confirm it is not rhythmic music-vibe head bobbing (rejects >=90 BPM).
-    public var isolatedNodConfirmSilence: Double = 0.58
-    /// Maximum angular velocity (rad/s) on any axis allowed during isolated-nod confirmation stillness.
-    public var isolatedNodStillnessMaxRate: Double = 1.8
-    /// Lookback window in which a prior nod pulse marks continuous rhythmic head-bobbing.
-    public var vibeLookbackSeconds: Double = 3.0
+    /// Biphasic reversal window for a single nod (down then up, or up then down) in seconds.
+    public var nodReversalWindow: Double = 0.55
     /// Minimum yaw (`rz`) angular velocity (rad/s) for a crisp left-right shake pulse (AirPods 4).
     public var shakePeakThreshold: Double = 2.2
     /// Maximum cross-axis pitch (`rx`) velocity (rad/s) during a gentle shake pulse.
@@ -90,15 +80,14 @@ public struct HeadGestureConfig: Sendable, Equatable {
     /// Reversal window for left-right shake in seconds.
     public var shakeReversalWindow: Double = 0.55
     /// Cooldown after emitting a gesture to prevent duplicate fires.
-    public var cooldownSeconds: Double = 0.65
+    public var cooldownSeconds: Double = 0.70
 
     public init() {}
 }
 
 /// Detects two simple, universal AirPods head gestures:
-/// - `.nod` (Yes / Advance): isolated directional single nod (DOWN -> UP + brief stillness),
-///   automatically rejecting rhythmic music-vibe head bobbing.
-/// - `.shake` (No / Undo / Skip): crisp left-right yaw (`rz`) reversal.
+/// - `.nod` (Yes / Advance): crisp biphasic nod along the personal nod axis (fires immediately).
+/// - `.shake` (No / Undo / Skip): crisp left-right reversal along the personal shake axis.
 public final class HeadGestureDetector: @unchecked Sendable {
     public var config: HeadGestureConfig
     public var profile: GestureCalibrationProfile {
@@ -115,8 +104,6 @@ public final class HeadGestureDetector: @unchecked Sendable {
     private var shakePhaseSign: Int = 0
     private var shakePhaseStartTs: Double = -10
 
-    private var recentNodPulseTimestamps: [Double] = []
-    private var pendingNodTs: Double?
     private var lastEmittedTs: Double = -10
     private var lastShakeEmittedTs: Double = -10
 
@@ -134,11 +121,10 @@ public final class HeadGestureDetector: @unchecked Sendable {
         }
     }
 
-    /// Clears any in-flight nod confirmation without erasing shake cooldown or rhythmic-bobbing history.
+    /// Clears any in-flight nod phase without erasing gesture cooldowns.
     public func clearPendingNod() {
         nodPhaseSign = 0
         nodPhaseStartTs = -10
-        pendingNodTs = nil
     }
 
     public func reset() {
@@ -146,8 +132,6 @@ public final class HeadGestureDetector: @unchecked Sendable {
         nodPhaseStartTs = -10
         shakePhaseSign = 0
         shakePhaseStartTs = -10
-        recentNodPulseTimestamps.removeAll()
-        pendingNodTs = nil
         lastEmittedTs = -10
         lastShakeEmittedTs = -10
     }
@@ -158,73 +142,28 @@ public final class HeadGestureDetector: @unchecked Sendable {
         allowShake: Bool
     ) -> HeadGestureEvent? {
         let ts = sample.ts
-        recentNodPulseTimestamps.removeAll { ts - $0 > config.vibeLookbackSeconds }
 
-        if !allowNod {
-            pendingNodTs = nil
-        }
-
-        // 1. Left-right shake (rz axis on AirPods 4).
+        // 1. Left-right shake (personal shake axis; rz on AirPods 4).
         if allowShake && (ts - lastShakeEmittedTs >= config.cooldownSeconds) {
             if let shakeEvent = detectShake(sample: sample) {
                 lastShakeEmittedTs = ts
                 lastEmittedTs = ts
                 nodPhaseSign = 0
-                pendingNodTs = nil
                 return shakeEvent
             }
         } else {
             shakePhaseSign = 0
         }
 
-        // 2. Directional nod pulse (DOWN rx <= -threshold -> UP rx >= threshold * 0.72).
-        if detectNodPulse(sample: sample) {
-            if let lastPulse = recentNodPulseTimestamps.last, (ts - lastPulse) < config.nodMinPulseGap {
-                return nil
-            }
-
-            // Do not pollute rhythmic-bobbing history with a nod that falls inside post-shake cooldown.
-            if ts - lastShakeEmittedTs < config.cooldownSeconds {
-                return nil
-            }
-
-            let priorPulses = recentNodPulseTimestamps
-            recentNodPulseTimestamps.append(ts)
-
-            // Any 2nd pulse while a nod is pending means continuous bobbing -> cancel.
-            if pendingNodTs != nil {
-                pendingNodTs = nil
-                return nil
-            }
-
-            // If a nod pulse already occurred within the lookback window, treat as rhythmic head-bobbing.
-            guard priorPulses.isEmpty else {
-                return nil
-            }
-
-            guard allowNod, ts - lastEmittedTs >= config.cooldownSeconds else {
-                return nil
-            }
-
-            pendingNodTs = ts
-            return nil
-        }
-
-        // 3. Confirm pending isolated single-nod once head settles still without continued swaying.
-        if allowNod, let armedTs = pendingNodTs {
-            let elapsed = ts - armedTs
-            let peakMotion = max(abs(sample.rx), max(abs(sample.ry), abs(sample.rz)))
-            if elapsed >= config.isolatedNodSettleSeconds &&
-                (nodPhaseSign != 0 || peakMotion > config.isolatedNodStillnessMaxRate) {
-                pendingNodTs = nil
-                return nil
-            }
-            if elapsed >= config.isolatedNodConfirmSilence {
-                pendingNodTs = nil
+        // 2. Biphasic nod (personal nod axis; rx on AirPods 4), firing immediately without music-bobbing delay.
+        if allowNod && (ts - lastEmittedTs >= config.cooldownSeconds) {
+            if detectNodPulse(sample: sample) {
                 lastEmittedTs = ts
-                recentNodPulseTimestamps.removeAll()
+                shakePhaseSign = 0
                 return .nod
             }
+        } else {
+            nodPhaseSign = 0
         }
 
         return nil
@@ -236,7 +175,7 @@ public final class HeadGestureDetector: @unchecked Sendable {
         let rx = proj.nod
         let crossAxis = max(abs(proj.shake), proj.residual)
 
-        if crossAxis > max(config.nodMaxCrossAxis, abs(rx) * 0.55) {
+        if crossAxis > max(config.nodMaxCrossAxis, abs(rx) * 0.60) {
             nodPhaseSign = 0
             return false
         }
@@ -246,14 +185,15 @@ public final class HeadGestureDetector: @unchecked Sendable {
         }
 
         if nodPhaseSign == 0 {
-            if rx <= -config.nodPeakThreshold {
-                nodPhaseSign = -1
+            if abs(rx) >= config.nodPeakThreshold {
+                nodPhaseSign = rx > 0 ? 1 : -1
                 nodPhaseStartTs = ts
             }
             return false
         } else {
-            let oppositeThreshold = config.nodPeakThreshold * 0.72
-            if rx >= oppositeThreshold {
+            let oppositeThreshold = config.nodPeakThreshold * 0.65
+            if (nodPhaseSign == -1 && rx >= oppositeThreshold) ||
+               (nodPhaseSign == 1 && rx <= -oppositeThreshold) {
                 nodPhaseSign = 0
                 return true
             }

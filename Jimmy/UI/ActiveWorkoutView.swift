@@ -191,7 +191,7 @@ struct ActiveWorkoutView: View {
     private var gestureHintPill: some View {
         let hint: String? = {
             if snap.canUndoCompletion {
-                return "Shake head within 3s to undo"
+                return "Shake head within \(snap.undoRemainingSeconds)s to undo"
             }
             switch snap.phase {
             case .ready: return "Nod to Start · Shake to Skip"
@@ -237,7 +237,7 @@ struct ActiveWorkoutView: View {
                         Button {
                             coordinator.handleUndoCompletion(source: "UI")
                         } label: {
-                            Label("Undo", systemImage: "arrow.uturn.backward")
+                            Label("Undo (\(snap.undoRemainingSeconds)s)", systemImage: "arrow.uturn.backward")
                                 .font(.subheadline.bold())
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 10)

@@ -87,22 +87,12 @@ final class JimmySimulatorE2EUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Elapsed")).firstMatch.exists)
         saveScreenshot(app: app, name: "05-active-reps-no-countdown")
 
-        // 5. Wait past 3.5s active guard -> trigger Music Vibe (Bob) -> MUST remain ACTIVE
-        Thread.sleep(forTimeInterval: 3.8)
-        app.buttons["Debug"].tap()
-        let vibeButton = app.buttons["Music Vibe (Bob)"]
-        XCTAssertTrue(vibeButton.waitForExistence(timeout: 3))
-        vibeButton.tap()
-        Thread.sleep(forTimeInterval: 2.8)
-        app.buttons["Done"].tap()
-        XCTAssertTrue(app.staticTexts["ACTIVE"].exists, "Rhythmic music bobbing must not complete set")
-
-        // 6. Wait for 3s lookback to clear -> trigger isolated Nod (Yes) -> REST countdown
-        Thread.sleep(forTimeInterval: 3.3)
+        // 5. Wait past 1.5s active guard -> trigger Nod (Yes) -> REST countdown immediately (no music-bobbing delay)
+        Thread.sleep(forTimeInterval: 1.8)
         app.buttons["Debug"].tap()
         XCTAssertTrue(nodButton.waitForExistence(timeout: 3))
         nodButton.tap()
-        Thread.sleep(forTimeInterval: 1.4)
+        Thread.sleep(forTimeInterval: 1.2)
         app.buttons["Done"].tap()
 
         XCTAssertTrue(app.staticTexts["REST"].waitForExistence(timeout: 3))
@@ -150,44 +140,40 @@ final class JimmySimulatorE2EUITests: XCTestCase {
         expectation(for: nodStepPredicate, evaluatedWith: title)
         waitForExpectations(timeout: 6)
 
-        // 3. Step 2: 3 natural nods
+        // 3. Step 2: 3 paced natural nods (wait past 0.45s still->nod buffer and 0.85s rep cooldown)
+        Thread.sleep(forTimeInterval: 0.6)
         let nodButton = app.buttons["Nod"]
         for _ in 0..<3 {
             nodButton.tap()
-            Thread.sleep(forTimeInterval: 1.35)
+            Thread.sleep(forTimeInterval: 1.8)
         }
         let shakeStepPredicate = NSPredicate(format: "label BEGINSWITH %@", "Shake Left & Right")
         expectation(for: shakeStepPredicate, evaluatedWith: title)
         waitForExpectations(timeout: 5)
 
-        // 4. Step 3: 3 natural shakes -> enters Calibrated Live Test sandbox
+        // 4. Step 3: Wait past 1.0s nod->shake buffer, then 3 paced natural shakes -> Calibrated Live Test sandbox
+        Thread.sleep(forTimeInterval: 1.2)
         let shakeButton = app.buttons["Shake"]
         for _ in 0..<3 {
             shakeButton.tap()
-            Thread.sleep(forTimeInterval: 1.0)
+            Thread.sleep(forTimeInterval: 1.7)
         }
         let sandboxPredicate = NSPredicate(format: "label == %@", "Calibrated · Live Test")
         expectation(for: sandboxPredicate, evaluatedWith: title)
         waitForExpectations(timeout: 5)
         saveScreenshot(app: app, name: "09-calibration-sandbox-ready")
 
-        // 5. Step 4: Verify live sandbox Nod, Shake, and Music Bobbing rejection
+        // 5. Step 4: Verify live sandbox Nod and Shake
         nodButton.tap()
         let badge = app.staticTexts["sandboxFeedbackBadge"]
         XCTAssertTrue(badge.waitForExistence(timeout: 4))
         XCTAssertTrue(badge.label.contains("NOD"))
 
-        Thread.sleep(forTimeInterval: 0.8)
+        Thread.sleep(forTimeInterval: 1.0)
         shakeButton.tap()
-        let shakeBadgePred = NSPredicate(format: "label CONTAINS %@", "SHAKE")
-        expectation(for: shakeBadgePred, evaluatedWith: badge)
+        let shakeBadgePredicate = NSPredicate(format: "label CONTAINS %@", "SHAKE")
+        expectation(for: shakeBadgePredicate, evaluatedWith: badge)
         waitForExpectations(timeout: 4)
-
-        Thread.sleep(forTimeInterval: 0.8)
-        app.buttons["Bob"].tap()
-        let bobBadgePred = NSPredicate(format: "label CONTAINS %@", "IGNORED")
-        expectation(for: bobBadgePred, evaluatedWith: badge)
-        waitForExpectations(timeout: 5)
         saveScreenshot(app: app, name: "10-calibration-sandbox-verified")
 
         // 6. Dismiss & reopen -> verify personalized calibration persisted

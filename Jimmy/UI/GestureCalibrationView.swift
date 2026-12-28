@@ -12,6 +12,7 @@ public struct GestureCalibrationView: View {
     @State private var nodRate: Double = 0
     @State private var shakeRate: Double = 0
     @State private var sandboxFeedback: SandboxFeedback = .none
+    @State private var isCoolingDown: Bool = false
     @State private var voiceGuidanceEnabled: Bool = true
     @State private var hasReceivedLiveMotion: Bool = false
 
@@ -186,14 +187,6 @@ public struct GestureCalibrationView: View {
                 .padding(.vertical, 7)
                 .background(Color.orange, in: Capsule())
                 .accessibilityIdentifier("sandboxFeedbackBadge")
-        case .bobbingIgnored:
-            Label("IGNORED (Music Bobbing)", systemImage: "music.note")
-                .font(.subheadline.weight(.bold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 7)
-                .background(Color.secondary, in: Capsule())
-                .accessibilityIdentifier("sandboxFeedbackBadge")
         case .none:
             EmptyView()
         }
@@ -245,11 +238,16 @@ public struct GestureCalibrationView: View {
                     .foregroundStyle(.secondary)
             }
         case .nod, .shake:
-            Button("Restart Calibration") {
-                restartCalibration()
+            VStack(spacing: 8) {
+                Text(isCoolingDown ? "Got it · Hold still a moment..." : "Ready · Perform next gesture")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(isCoolingDown ? .orange : .green)
+                Button("Restart Calibration") {
+                    restartCalibration()
+                }
+                .font(.subheadline)
+                .buttonStyle(.bordered)
             }
-            .font(.subheadline)
-            .buttonStyle(.bordered)
         case .sandbox:
             HStack(spacing: 10) {
                 Button {
@@ -269,13 +267,27 @@ public struct GestureCalibrationView: View {
                 .buttonStyle(.bordered)
             }
         case .failed:
-            Button {
-                restartCalibration()
-            } label: {
-                Label("Try Again", systemImage: "arrow.clockwise")
-                    .frame(maxWidth: .infinity)
+            HStack(spacing: 10) {
+                if engine.canRetryShakeOnly {
+                    Button {
+                        _ = engine.retryShakeStep()
+                        currentStep = engine.step
+                        isCoolingDown = engine.isCoolingDown
+                        speakCue(CoachCueFormatter.calibrationShake())
+                    } label: {
+                        Label("Retry Shake", systemImage: "arrow.clockwise")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                Button {
+                    restartCalibration()
+                } label: {
+                    Label(engine.canRetryShakeOnly ? "Restart All" : "Try Again", systemImage: "arrow.counterclockwise")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
             }
-            .buttonStyle(.borderedProminent)
         }
     }
 
@@ -299,12 +311,6 @@ public struct GestureCalibrationView: View {
 
                 Button("Shake") {
                     coordinator.motionEngine.runMockScript(.shake)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-
-                Button("Bob") {
-                    coordinator.motionEngine.runMockScript(.musicVibe)
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -355,7 +361,7 @@ public struct GestureCalibrationView: View {
         case .shake:
             return "Shake your head left and right 3 times naturally."
         case .sandbox:
-            return "Try nodding (Yes), shaking (No), or bobbing to music — your coach follows live."
+            return "Try nodding (Yes) or shaking (No) — your coach follows live."
         case .failed(let reason):
             return reason
         }
@@ -364,6 +370,7 @@ public struct GestureCalibrationView: View {
     private func handleSample(_ sample: IMUSample) {
         let events = engine.ingest(sample)
         currentStep = engine.step
+        isCoolingDown = engine.isCoolingDown
         livePitch = engine.latestRelativeAttitude.pitch
         liveRoll = engine.latestRelativeAttitude.roll
         liveYaw = engine.latestRelativeAttitude.yaw

@@ -88,7 +88,7 @@ final class WorkoutStateMachineTests: XCTestCase {
         _ = sm.triggerStart(now: t0)
         _ = sm.completeActiveSet(now: t0.addingTimeInterval(10))
         XCTAssertEqual(sm.phase, .completed)
-        let afterUndo = t0.addingTimeInterval(14)
+        let afterUndo = t0.addingTimeInterval(20)
         XCTAssertTrue(sm.triggerStart(now: afterUndo).isEmpty)
         XCTAssertTrue(sm.completeActiveSet(now: afterUndo).isEmpty)
         XCTAssertTrue(sm.undoRecentCompletion(now: afterUndo).isEmpty)
@@ -200,7 +200,7 @@ final class WorkoutStateMachineTests: XCTestCase {
         XCTAssertEqual(sm.snapshot(now: readyAt.addingTimeInterval(62)).extraRestSeconds, 12)
     }
 
-    func testUndoBoundaryAt299sVs301sAndFinalSetUndoFromCompleted() {
+    func testUndoBoundaryAt799sVs801sAndFinalSetUndoFromCompleted() {
         let sm = WorkoutStateMachine()
         let blocks = [
             ExerciseBlock(exerciseName: "Pull-Up", imuLabel: "pull_up", sets: 2, kind: .reps, targetReps: 8, restSeconds: 60)
@@ -208,29 +208,30 @@ final class WorkoutStateMachineTests: XCTestCase {
         _ = sm.startWorkout(blocks: blocks, now: t0)
         _ = sm.triggerStart(now: t0)
 
-        // Complete set 1 at t=25 -> undo at +2.99s succeeds
+        // Complete set 1 at t=25 -> undo at +7.99s succeeds
         let done1 = t0.addingTimeInterval(25)
         _ = sm.completeActiveSet(now: done1)
         XCTAssertEqual(sm.phase, .rest)
-        let undone1 = sm.undoRecentCompletion(now: done1.addingTimeInterval(2.99))
+        XCTAssertEqual(sm.snapshot(now: done1.addingTimeInterval(2.0)).undoRemainingSeconds, 6)
+        let undone1 = sm.undoRecentCompletion(now: done1.addingTimeInterval(7.99))
         XCTAssertEqual(undone1.count, 1)
         XCTAssertEqual(sm.phase, .active)
         XCTAssertEqual(sm.currentStep?.setIndex, 1)
 
-        // Complete set 1 again -> undo at +3.01s is rejected
+        // Complete set 1 again -> undo at +8.01s is rejected
         let done1Again = t0.addingTimeInterval(35)
         _ = sm.completeActiveSet(now: done1Again)
-        XCTAssertTrue(sm.undoRecentCompletion(now: done1Again.addingTimeInterval(3.01)).isEmpty)
+        XCTAssertTrue(sm.undoRecentCompletion(now: done1Again.addingTimeInterval(8.01)).isEmpty)
         XCTAssertEqual(sm.phase, .rest)
 
-        // Advance to final set -> complete -> undo within 3s restores final active set from .completed
+        // Advance to final set -> complete -> undo within 8s restores final active set from .completed
         _ = sm.triggerStart(now: t0.addingTimeInterval(100))
         let doneFinal = t0.addingTimeInterval(120)
         let finalEvents = sm.completeActiveSet(now: doneFinal)
         XCTAssertEqual(sm.phase, .completed)
         XCTAssertEqual(finalEvents.count, 2)
 
-        let undoneFinal = sm.undoRecentCompletion(now: doneFinal.addingTimeInterval(2.5))
+        let undoneFinal = sm.undoRecentCompletion(now: doneFinal.addingTimeInterval(5.0))
         XCTAssertEqual(undoneFinal.count, 1)
         XCTAssertEqual(sm.phase, .active)
         XCTAssertEqual(sm.currentStep?.setIndex, 2)

@@ -105,33 +105,29 @@ final class WorkoutCoordinatorE2ETests: XCTestCase {
         XCTAssertEqual(coordinator.snapshot.activeSetIndex, 1)
         XCTAssertEqual(coordinator.snapshot.remainingSeconds, 0, "Reps set must not have a countdown")
 
-        // 3. Immediate nod inside 3.5s active guard must be ignored
+        // 3. Immediate nod inside 1.5s active guard must be ignored
+        clock -= 0.8
         feed(.nod)
         XCTAssertEqual(coordinator.snapshot.phase, .active)
 
-        // 4. After 4s of working out, rhythmic music-vibe bobbing must NOT complete the set
-        clock += 4.0
-        feed(.musicVibe)
-        XCTAssertEqual(coordinator.snapshot.phase, .active)
-
-        // 5. After lookback clears, isolated single-nod completes Weighted Pull-Up Set 1 -> Rest
-        clock += 3.5
+        // 4. After 2.0s of working out, nod completes Weighted Pull-Up Set 1 -> Rest immediately
+        clock += 2.0
         feed(.nod)
         XCTAssertEqual(coordinator.snapshot.phase, .rest)
         XCTAssertEqual(coordinator.snapshot.currentStep?.setIndex, 2)
 
-        // 6. During Rest countdown, nod MUST NOT start the next set early
-        clock += 2.0
+        // 5. During Rest countdown, nod MUST NOT start the next set early
+        clock += 1.0
         feed(.nod)
         XCTAssertEqual(coordinator.snapshot.phase, .rest)
 
-        // 7. Shake within 3s undo window restores Weighted Pull-Up Set 1
+        // 6. Shake within 8s undo window restores Weighted Pull-Up Set 1
         feed(.shake)
         XCTAssertEqual(coordinator.snapshot.phase, .active)
         XCTAssertEqual(coordinator.snapshot.currentStep?.setIndex, 1)
 
-        // 8. Complete Set 1 again -> Rest
-        clock += 4.0
+        // 7. Complete Set 1 again immediately after undo -> Rest
+        clock += 1.5
         feed(.nod)
         XCTAssertEqual(coordinator.snapshot.phase, .rest)
 
@@ -182,8 +178,8 @@ final class WorkoutCoordinatorE2ETests: XCTestCase {
         feed(.nod)
         XCTAssertEqual(coordinator.snapshot.phase, .completed)
 
-        // Wait for post-undo-window teardown (3.5s) -> saves history & stops recording
-        try await Task.sleep(for: .seconds(3.8))
+        // Wait for post-undo-window teardown (8.5s) -> saves history & stops recording
+        try await Task.sleep(for: .seconds(8.8))
         XCTAssertFalse(coordinator.isRecordingIMU)
         XCTAssertFalse(coordinator.audioEngine.isKeepAliveRunning)
 

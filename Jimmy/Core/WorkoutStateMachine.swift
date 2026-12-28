@@ -24,6 +24,7 @@ public struct WorkoutStateSnapshot: Equatable, Sendable {
     public let extraRestSeconds: Int
     public let isInResponseWindow: Bool
     public let canUndoCompletion: Bool
+    public let undoRemainingSeconds: Int
     public let pauseReason: PauseReason?
     public let activeIMULabel: String
     public let activeSetIndex: Int
@@ -31,7 +32,7 @@ public struct WorkoutStateSnapshot: Equatable, Sendable {
 
 public final class WorkoutStateMachine: @unchecked Sendable {
     public static let responseWindowDuration: TimeInterval = 7.0
-    public static let undoWindowDuration: TimeInterval = 3.0
+    public static let undoWindowDuration: TimeInterval = 8.0
 
     public private(set) var steps: [WorkoutStep] = []
     public private(set) var stepIndex: Int = 0
@@ -318,6 +319,8 @@ public final class WorkoutStateMachine: @unchecked Sendable {
 
         let activeSetIndex: Int = (phase == .active) ? (currentStep?.setIndex ?? 0) : 0
 
+        let undoRemaining = now <= undoDeadline ? max(1, Int(ceil(undoDeadline.timeIntervalSince(now)))) : 0
+
         return WorkoutStateSnapshot(
             phase: phase,
             currentStep: currentStep,
@@ -328,6 +331,7 @@ public final class WorkoutStateMachine: @unchecked Sendable {
             extraRestSeconds: extraRest,
             isInResponseWindow: now <= responseWindowEnd,
             canUndoCompletion: now <= undoDeadline,
+            undoRemainingSeconds: undoRemaining,
             pauseReason: pauseReason,
             activeIMULabel: label,
             activeSetIndex: activeSetIndex
