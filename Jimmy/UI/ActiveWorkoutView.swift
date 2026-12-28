@@ -3,9 +3,9 @@ import SwiftUI
 struct ActiveWorkoutView: View {
     @Bindable var coordinator: WorkoutCoordinator
     let onDismiss: () -> Void
-    let onOpenDebug: () -> Void
 
     @State private var showEndConfirm = false
+    @State private var showDebugSheet = false
 
     private var snap: WorkoutStateSnapshot { coordinator.snapshot }
 
@@ -45,7 +45,9 @@ struct ActiveWorkoutView: View {
                         .lineLimit(1)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(action: onOpenDebug) {
+                    Button {
+                        showDebugSheet = true
+                    } label: {
                         Image(systemName: "slider.horizontal.3")
                     }
                     .accessibilityLabel("Debug")
@@ -61,6 +63,9 @@ struct ActiveWorkoutView: View {
                     onDismiss()
                 }
                 Button("Cancel", role: .cancel) {}
+            }
+            .sheet(isPresented: $showDebugSheet) {
+                DebugSheetView(coordinator: coordinator)
             }
         }
     }
@@ -226,7 +231,7 @@ struct ActiveWorkoutView: View {
             .buttonStyle(.borderedProminent)
             .tint(phaseColor)
 
-            if snap.phase != .completed {
+            if snap.phase != .completed || snap.canUndoCompletion {
                 HStack(spacing: 10) {
                     if snap.canUndoCompletion {
                         Button {

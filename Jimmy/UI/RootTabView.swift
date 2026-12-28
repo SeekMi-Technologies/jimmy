@@ -30,8 +30,7 @@ struct RootTabView: View {
         .fullScreenCover(isPresented: $showActiveWorkout) {
             ActiveWorkoutView(
                 coordinator: coordinator,
-                onDismiss: { showActiveWorkout = false },
-                onOpenDebug: { showDebugSheet = true }
+                onDismiss: { showActiveWorkout = false }
             )
         }
         .sheet(isPresented: $showDebugSheet) {
