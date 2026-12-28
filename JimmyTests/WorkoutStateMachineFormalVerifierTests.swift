@@ -1,4 +1,6 @@
+import ActivityKit
 import Foundation
+import UIKit
 import XCTest
 @testable import Jimmy
 
@@ -23,6 +25,12 @@ private final class SpyLiveActivityClient: LiveActivityClient {
         updateCalls.append(state)
     }
 
+    func flush() async {}
+
+    func reconcile(with state: JimmyActivityAttributes.ContentState) {
+        update(with: state)
+    }
+
     func endAll() {
         isActive = false
         endAllCallCount += 1
@@ -44,8 +52,7 @@ final class WorkoutStateMachineFormalVerifierTests: XCTestCase {
     private enum Action: CaseIterable {
         case triggerStart
         case completeActiveSet
-        case undoWithinWindow
-        case undoAfterWindow
+        case undo
         case skipSet
         case skipExercise
         case addRest60
@@ -95,10 +102,7 @@ final class WorkoutStateMachineFormalVerifierTests: XCTestCase {
             case .completeActiveSet:
                 now = now.addingTimeInterval(2)
                 lastEvents = sm.completeActiveSet(now: now)
-            case .undoWithinWindow:
-                now = now.addingTimeInterval(2)
-                lastEvents = sm.undoRecentCompletion(now: now)
-            case .undoAfterWindow:
+            case .undo:
                 now = now.addingTimeInterval(10)
                 lastEvents = sm.undoRecentCompletion(now: now)
             case .skipSet:
@@ -226,9 +230,9 @@ final class WorkoutStateMachineFormalVerifierTests: XCTestCase {
                     }
                 }
 
-                // T4: Undo after 8s window is ALWAYS a strict no-op
-                if action == .undoAfterWindow {
-                    XCTAssertTrue(events.isEmpty, "Undo after 8s must be a strict no-op")
+                // T4: The App exposes manual undo exactly when it can restore a set.
+                if action == .undo {
+                    XCTAssertEqual(!events.isEmpty, beforeSnap.canUndoCompletion)
                 }
 
                 // T5: Pause -> Resume preserves phase & extraRest flag
@@ -278,7 +282,7 @@ final class WorkoutStateMachineFormalVerifierTests: XCTestCase {
     }
 
     /// Verifies the Live Activity Lock-Step Bijection Invariant through WorkoutCoordinator + SpyLiveActivityClient:
-    /// After EVERY transition (Start, Double-Nod READY->ACTIVE, Double-Nod ACTIVE->REST, Shake Undo REST->ACTIVE,
+    /// After EVERY transition (Start, Double-Nod READY->ACTIVE, Double-Nod ACTIVE->REST, Manual Undo REST->ACTIVE,
     /// Complete->REST->Extra Rest, End Rest Early->READY, Skip Set, Exercise Change->Free READY, Pause/Resume),
     /// Dynamic Island / Lock Screen ContentState MUST strictly match App state with valid Apple-native timer intervals.
     @MainActor
@@ -313,13 +317,14 @@ final class WorkoutStateMachineFormalVerifierTests: XCTestCase {
         XCTAssertEqual(spyLA.latestState?.isExtraRest, false)
         XCTAssertNil(spyLA.latestState?.timerStartDate)
 
-        // 2. Double-Nod / Start Set -> Live Activity MUST immediately switch to ACTIVE with native elapsed timer
+        // 2. Double-Nod / Start Set -> ACTIVE with reps
         _ = coordinator.handlePrimaryAdvance(source: "DoubleNod")
         XCTAssertEqual(coordinator.snapshot.phase, .active)
         XCTAssertEqual(spyLA.latestState?.phase, .active, "Dynamic Island must not stay stuck in READY after Double-Nod")
         XCTAssertEqual(spyLA.latestState?.isCountdown, false)
-        XCTAssertNotNil(spyLA.latestState?.timerStartDate, "Rep-based ACTIVE set must have native elapsed timer")
-        XCTAssertNotNil(spyLA.latestState?.timerEndDate)
+        XCTAssertEqual(spyLA.latestState?.metric, "20 reps")
+        XCTAssertNil(spyLA.latestState?.timerStartDate)
+        XCTAssertNil(spyLA.latestState?.timerEndDate)
 
         // 3. Complete Set 1/2 -> Live Activity MUST switch to REST with native countdown timer
         _ = coordinator.handlePrimaryAdvance(source: "DoubleNod")
@@ -330,13 +335,13 @@ final class WorkoutStateMachineFormalVerifierTests: XCTestCase {
         XCTAssertNotNil(spyLA.latestState?.timerStartDate)
         XCTAssertNotNil(spyLA.latestState?.timerEndDate)
 
-        // 4. Undo (Shake) from REST -> Live Activity MUST immediately revert to ACTIVE Set 1/2!
-        coordinator.handleUndoCompletion(source: "ShakeUndo")
+        // 4. Manual undo from REST restores the first set.
+        coordinator.perform(.undo, expectedVersion: coordinator.version)
         XCTAssertEqual(coordinator.snapshot.phase, .active)
         XCTAssertEqual(spyLA.latestState?.phase, .active, "Dynamic Island must immediately revert to ACTIVE on Undo")
         XCTAssertEqual(spyLA.latestState?.setBadge, "Set 1/2")
         XCTAssertEqual(spyLA.latestState?.isCountdown, false)
-        XCTAssertNotNil(spyLA.latestState?.timerStartDate)
+        XCTAssertNil(spyLA.latestState?.timerStartDate)
 
         // 5. Complete Set 1/2 again -> End Rest Early -> Live Activity MUST enter READY (Set 2/2, no Extra Rest)
         _ = coordinator.handlePrimaryAdvance(source: "DoubleNod")
@@ -359,7 +364,7 @@ final class WorkoutStateMachineFormalVerifierTests: XCTestCase {
         XCTAssertNil(spyLA.latestState?.timerStartDate)
 
         // 7. Skip Set -> Bodyweight Squat Set 2/2 READY
-        _ = coordinator.handleSkipSet(source: "UI")
+        coordinator.perform(.skipSet, expectedVersion: coordinator.version)
         XCTAssertEqual(spyLA.latestState?.phase, .ready)
         XCTAssertEqual(spyLA.latestState?.exerciseName, "Bodyweight Squat")
         XCTAssertEqual(spyLA.latestState?.setBadge, "Set 2/2")
@@ -371,6 +376,113 @@ final class WorkoutStateMachineFormalVerifierTests: XCTestCase {
         _ = coordinator.handlePrimaryAdvance(source: "DoubleNod")
         XCTAssertEqual(spyLA.latestState?.phase, .ready)
         XCTAssertNil(spyLA.latestState?.pauseReason)
+    }
+
+    @MainActor
+    func testCardCommandsAreBoundToOneTransitionAndOneWorkout() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let spy = SpyLiveActivityClient()
+        let coordinator = WorkoutCoordinator(
+            planStore: JSONWorkoutPlanStore(directory: directory),
+            historyStore: JSONWorkoutHistoryStore(directory: directory),
+            calibrationStore: JSONGestureCalibrationStore(directory: directory),
+            imuRecorder: IMURecorder(directory: directory),
+            liveActivity: spy, voiceEngine: SilentSpyVoice()
+        )
+        defer {
+            coordinator.stopWorkout(saveHistory: false)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let plan = WorkoutPlan.homeTest
+        coordinator.startWorkout(plan: plan)
+        let first = coordinator.version
+        let start = WorkoutCardIntent(.start, version: first)
+        _ = try await start.perform()
+        _ = try await start.perform()
+        XCTAssertEqual(coordinator.snapshot.phase, .active)
+        let done = WorkoutCardIntent(.complete, version: coordinator.version)
+        _ = try await done.perform()
+        _ = try await done.perform()
+        XCTAssertEqual(coordinator.snapshot.phase, .rest)
+        let restVersion = coordinator.version
+        let end = WorkoutCardIntent(.endRest, version: restVersion)
+        _ = try await end.perform()
+        _ = try await end.perform()
+        XCTAssertEqual(coordinator.snapshot.phase, .ready)
+        XCTAssertEqual(coordinator.snapshot.currentStep?.setIndex, 2)
+        XCTAssertFalse(coordinator.presentation.canAddRest)
+        XCTAssertEqual(spy.latestState, coordinator.presentation)
+
+        coordinator.stopWorkout(saveHistory: false)
+        coordinator.startWorkout(plan: plan)
+        _ = try await start.perform()
+        XCTAssertEqual(coordinator.snapshot.phase, .ready)
+        XCTAssertNotEqual(coordinator.version, first)
+        XCTAssertEqual(spy.latestState, coordinator.presentation)
+
+        // A shake spanning the rest boundary must not skip the next set.
+        coordinator.perform(.start, expectedVersion: coordinator.version)
+        coordinator.perform(.complete, expectedVersion: coordinator.version)
+        let shake = HeadphoneMotionEngine.buildMockFrames(for: .shake, startTs: ProcessInfo.processInfo.systemUptime)
+        for sample in shake.prefix(11) { coordinator.motionEngine.onSample?(sample) }
+        coordinator.perform(.endRest, expectedVersion: coordinator.version)
+        for sample in shake.dropFirst(11) { coordinator.motionEngine.onSample?(sample) }
+        XCTAssertEqual(coordinator.snapshot.currentStep?.setIndex, 2)
+        XCTAssertEqual(spy.latestState, coordinator.presentation)
+
+        // A late Done catches up both timers but cannot also start the next set.
+        coordinator.perform(.skipExercise, expectedVersion: coordinator.version)
+        let now = Date()
+        coordinator.perform(.start, expectedVersion: coordinator.version, now: now)
+        let timed = coordinator.version
+        XCTAssertEqual(spy.latestState?.timerEndDate, now.addingTimeInterval(15))
+        coordinator.perform(.complete, expectedVersion: timed, now: now.addingTimeInterval(15))
+        XCTAssertEqual(coordinator.snapshot.phase, .rest)
+        XCTAssertEqual(spy.latestState?.timerEndDate, now.addingTimeInterval(25))
+        let delayed = now.addingTimeInterval(32)
+        coordinator.perform(.endRest, expectedVersion: coordinator.version, now: delayed)
+        XCTAssertEqual(coordinator.snapshot.phase, .ready)
+        XCTAssertEqual(coordinator.snapshot.extraRestSeconds, 7)
+        XCTAssertEqual(spy.latestState?.timerStartDate, now.addingTimeInterval(25))
+        XCTAssertEqual(spy.latestState, coordinator.presentation)
+    }
+
+    @MainActor
+    func testActivityKitKeepsNewestWorkoutAfterRapidRestart() async throws {
+        try XCTSkipUnless(ActivityAuthorizationInfo().areActivitiesEnabled &&
+                          UIApplication.shared.applicationState == .active)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let coordinator = WorkoutCoordinator(
+            planStore: JSONWorkoutPlanStore(directory: directory),
+            historyStore: JSONWorkoutHistoryStore(directory: directory),
+            calibrationStore: JSONGestureCalibrationStore(directory: directory),
+            imuRecorder: IMURecorder(directory: directory), voiceEngine: SilentSpyVoice()
+        )
+        defer {
+            coordinator.stopWorkout(saveHistory: false)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let plan = WorkoutPlan.homeTest
+        coordinator.startWorkout(plan: plan)
+        coordinator.perform(.start, expectedVersion: coordinator.version)
+        coordinator.stopWorkout(saveHistory: false)
+        coordinator.startWorkout(plan: plan)
+        coordinator.perform(.start, expectedVersion: coordinator.version)
+        coordinator.perform(.complete, expectedVersion: coordinator.version)
+        await coordinator.liveActivity.flush()
+
+        let expected = coordinator.presentation
+        XCTAssertEqual(expected.phase, .rest)
+        for _ in 0..<30 {
+            let activities = Activity<JimmyActivityAttributes>.activities.filter { $0.activityState == .active }
+            if activities.count == 1, activities.first?.content.state.version == expected.version {
+                XCTAssertEqual(activities.first?.content.state.phase, .rest)
+                XCTAssertEqual(activities.first?.content.state.setBadge, "Set 2/3")
+                return
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTFail("ActivityKit did not converge to the second workout. \(coordinator.eventLogs)")
     }
 
     /// Verifies that CalibrationSessionEngine.restart() resets oversized thresholds back to default baseline.

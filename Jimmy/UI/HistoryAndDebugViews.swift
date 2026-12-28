@@ -11,7 +11,7 @@ struct WorkoutHistoryView: View {
                     ContentUnavailableView {
                         Label("No Workouts Yet", systemImage: "clock.arrow.circlepath")
                     } description: {
-                        Text("Completed workouts and their 50Hz AirPods IMU files appear here for export.")
+                        Text("Your saved workouts will appear here.")
                     }
                 } else {
                     List {
@@ -60,7 +60,7 @@ private struct HistoryRowView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Text("\(session.completedSets)/\(session.totalSets) sets · \(formatDuration(session.durationSeconds)) · \(session.imuSampleCount) IMU samples")
+            Text("\(session.completedSets)/\(session.totalSets) sets · \(formatDuration(session.durationSeconds))")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
 

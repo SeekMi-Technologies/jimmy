@@ -83,15 +83,13 @@ public struct HeadGestureConfig: Sendable, Equatable {
     public var shakeMaxCrossAxis: Double = 1.6
     /// Reversal window for left-right shake in seconds.
     public var shakeReversalWindow: Double = 0.55
-    /// Cooldown after emitting a gesture to prevent duplicate fires.
-    public var cooldownSeconds: Double = 0.85
 
     public init() {}
 }
 
 /// Detects two simple, universal AirPods head gestures:
 /// - `.nod` (Yes / Advance): unified deliberate Double Nod (two crisp biphasic nod pulses within ~0.95s).
-/// - `.shake` (No / Undo / Skip): crisp left-right reversal along the personal shake axis.
+/// - `.shake` (Skip): crisp left-right reversal along the personal shake axis.
 public final class HeadGestureDetector: @unchecked Sendable {
     public var config: HeadGestureConfig
     public var profile: GestureCalibrationProfile {
@@ -110,8 +108,7 @@ public final class HeadGestureDetector: @unchecked Sendable {
     private var shakePhaseSign: Int = 0
     private var shakePhaseStartTs: Double = -10
 
-    private var lastEmittedTs: Double = -10
-    private var lastShakeEmittedTs: Double = -10
+    private var waitingForRelease = false
 
     public init(
         config: HeadGestureConfig = HeadGestureConfig(),
@@ -127,8 +124,7 @@ public final class HeadGestureDetector: @unchecked Sendable {
         }
     }
 
-    /// Clears any in-flight nod phase or first pulse without erasing gesture cooldowns.
-    public func clearPendingNod() {
+    private func clearPendingNod() {
         nodPhaseSign = 0
         nodPhaseStartTs = -10
         nodPulseTailSign = 0
@@ -136,14 +132,20 @@ public final class HeadGestureDetector: @unchecked Sendable {
     }
 
     public func reset() {
-        nodPhaseSign = 0
-        nodPhaseStartTs = -10
-        nodPulseTailSign = 0
-        firstNodPulseTs = -10
+        waitingForRelease = false
+        clearPendingGesture()
+    }
+
+    public func clearPendingGesture(at boundary: IMUSample? = nil) {
+        clearPendingNod()
         shakePhaseSign = 0
-        shakePhaseStartTs = -10
-        lastEmittedTs = -10
-        lastShakeEmittedTs = -10
+        if let boundary, !isReleased(boundary) { waitingForRelease = true }
+    }
+
+    private func isReleased(_ sample: IMUSample) -> Bool {
+        let projected = profile.project(sample: sample)
+        return abs(projected.nod) < config.nodPeakThreshold * 0.45 &&
+            abs(projected.shake) < config.shakePeakThreshold * 0.45
     }
 
     public func process(
@@ -153,11 +155,14 @@ public final class HeadGestureDetector: @unchecked Sendable {
     ) -> HeadGestureEvent? {
         let ts = sample.ts
 
-        // 1. Left-right shake (personal shake axis; rz on AirPods 4).
-        if allowShake && (ts - lastShakeEmittedTs >= config.cooldownSeconds) {
+        // Consume the return stroke once. Re-arm on release, with no time lockout.
+        if waitingForRelease {
+            guard isReleased(sample) else { return nil }
+            waitingForRelease = false
+        }
+        if allowShake {
             if let shakeEvent = detectShake(sample: sample) {
-                lastShakeEmittedTs = ts
-                lastEmittedTs = ts
+                waitingForRelease = true
                 clearPendingNod()
                 return shakeEvent
             }
@@ -166,7 +171,7 @@ public final class HeadGestureDetector: @unchecked Sendable {
         }
 
         // 2. Unified Double Nod (two biphasic nod pulses within [doubleNodMinInterval, doubleNodMaxInterval]).
-        if allowNod && (ts - lastEmittedTs >= config.cooldownSeconds) {
+        if allowNod {
             if firstNodPulseTs > -9 && (ts - firstNodPulseTs) > config.doubleNodMaxInterval {
                 firstNodPulseTs = -10
             }
@@ -176,7 +181,7 @@ public final class HeadGestureDetector: @unchecked Sendable {
                     elapsed >= config.doubleNodMinInterval &&
                     elapsed <= config.doubleNodMaxInterval {
                     firstNodPulseTs = -10
-                    lastEmittedTs = ts
+                    waitingForRelease = true
                     shakePhaseSign = 0
                     return .nod
                 } else {

@@ -90,13 +90,13 @@ final class HeadGestureDetectorTests: XCTestCase {
         XCTAssertEqual(events, [.nod])
     }
 
-    func testBidirectionalDoubleNodWorksAndCooldownPreventsTripleNodDoubleFire() {
+    func testBidirectionalDoubleNodWorksConsumesExactlyTwoPulses() {
         let detector = HeadGestureDetector()
         let dt = 1.0 / 50.0
         var ts = 30.0
         var frames: [IMUSample] = []
 
-        // Up-first then down double nod, plus an immediate 3rd pulse inside cooldown -> still only 1 event
+        // Up-first then down double nod, plus an immediate 3rd pulse -> still only 1 event
         for pulse in 0..<3 {
             for i in 0..<6 {
                 frames.append(makeSample(ts: ts, rx: sin(Double(i + 1) / 7.0 * .pi) * 1.6))
@@ -111,15 +111,15 @@ final class HeadGestureDetectorTests: XCTestCase {
             }
         }
         let events = feedFrames(frames, into: detector, allowNod: true, allowShake: false)
-        XCTAssertEqual(events, [.nod], "Bidirectional double nod should fire once and respect cooldown")
+        XCTAssertEqual(events, [.nod], "Bidirectional double nod should fire once")
     }
 
-    func testConsecutiveDoubleNodsAfterCooldownBothFire() {
+    func testConsecutiveDoubleNodsWithoutCooldownBothFire() {
         let detector = HeadGestureDetector()
         let dn1 = HeadphoneMotionEngine.buildMockFrames(for: .doubleNod, startTs: 80.0)
-        let dn2 = HeadphoneMotionEngine.buildMockFrames(for: .doubleNod, startTs: 82.0)
-        let events = feedFrames(dn1 + dn2, into: detector, allowNod: true, allowShake: false)
-        XCTAssertEqual(events, [.nod, .nod], "Two distinct double nods spaced 2s apart must both fire")
+        let dn2 = HeadphoneMotionEngine.buildMockFrames(for: .doubleNod, startTs: 80.8)
+        let events = feedFrames(Array(dn1.prefix(40)) + dn2, into: detector, allowNod: true, allowShake: false)
+        XCTAssertEqual(events, [.nod, .nod], "Two distinct double nods spaced 0.8s apart must both fire")
     }
 
     func testAirPods4RzShakeWithRxCouplingTriggersShakeOnlyWhenAllowed() {

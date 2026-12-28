@@ -16,7 +16,7 @@ struct PlanListView: View {
                     ContentUnavailableView {
                         Label("No Workout Plans", systemImage: "figure.strengthtraining.traditional")
                     } description: {
-                        Text("Create a plan from the exercise library to start hands-free AirPods training.")
+                        Text("Create a plan or try a short workout.")
                     } actions: {
                         VStack(spacing: 10) {
                             Button {
@@ -60,11 +60,6 @@ struct PlanListView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     HStack(spacing: 12) {
-                        Button(action: onOpenDebug) {
-                            Image(systemName: "slider.horizontal.3")
-                        }
-                        .accessibilityLabel("Debug Settings")
-
                         Button(action: onOpenCalibration) {
                             Image(systemName: "airpods.gen4")
                         }
@@ -73,12 +68,18 @@ struct PlanListView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 12) {
-                        Button {
-                            coordinator.loadStarterGymTestPlans()
+                        Menu {
+                            Button("Home Test", systemImage: "house") {
+                                onStartPlan(.homeTest)
+                            }
+                            Button("Load Starter Plans", systemImage: "tray.and.arrow.down") {
+                                coordinator.loadStarterGymTestPlans()
+                            }
+                            Button("Debug Settings", systemImage: "slider.horizontal.3", action: onOpenDebug)
                         } label: {
-                            Image(systemName: "tray.and.arrow.down")
+                            Image(systemName: "ellipsis")
                         }
-                        .accessibilityLabel("Load Starter Plans")
+                        .accessibilityLabel("More")
 
                         Button {
                             isCreatingNewPlan = true
@@ -107,6 +108,17 @@ struct PlanListView: View {
     }
 }
 
+extension WorkoutPlan {
+    static var homeTest: WorkoutPlan {
+        WorkoutPlan(name: "Home Test", blocks: [
+            ExerciseBlock(exerciseName: "Push-Up", imuLabel: "push_up", sets: 3,
+                          kind: .reps, targetReps: 5, restSeconds: 10),
+            ExerciseBlock(exerciseName: "Jump Rope (Single-Under)", imuLabel: "jump_rope_single", sets: 2,
+                          kind: .timed, targetDuration: 15, restSeconds: 10)
+        ])
+    }
+}
+
 private struct PlanRowCard: View {
     let plan: WorkoutPlan
     let onStart: () -> Void
@@ -118,7 +130,7 @@ private struct PlanRowCard: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(plan.name.isEmpty ? "Untitled Plan" : plan.name)
                         .font(.headline)
-                    Text("\(plan.blocks.count) exercises · \(plan.totalSets) sets · ~\(plan.estimatedMinutes) min")
+                    Text("\(plan.totalSets) sets · ~\(plan.estimatedMinutes) min")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -129,28 +141,10 @@ private struct PlanRowCard: View {
             }
 
             if !plan.blocks.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(plan.blocks.prefix(4)) { block in
-                        HStack(spacing: 8) {
-                            Image(systemName: block.symbolName)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .frame(width: 18)
-                            Text(block.exerciseName)
-                                .font(.subheadline)
-                                .lineLimit(1)
-                            Spacer()
-                            Text(block.summaryText)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    if plan.blocks.count > 4 {
-                        Text("+\(plan.blocks.count - 4) more")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
+                Text(plan.blocks.map(\.exerciseName).joined(separator: " · "))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
             }
 
             Button(action: onStart) {

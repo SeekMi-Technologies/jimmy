@@ -19,13 +19,8 @@ public final class WorkoutCoordinator {
     public let imuRecorder: IMURecorder
     public let liveActivity: any LiveActivityClient
 
-    private struct LiveActivitySyncKey: Equatable {
-        let phase: WorkoutPhase
-        let stepID: UUID?
-        let isExtraRest: Bool
-        let pauseReason: PauseReason?
-    }
-    private var lastLiveActivitySyncKey: LiveActivitySyncKey?
+    public private(set) var version = UUID()
+    private var inputBoundary: TimeInterval = 0
 
     public private(set) var plans: [WorkoutPlan] = []
     public private(set) var history: [WorkoutSessionSummary] = []
@@ -47,17 +42,9 @@ public final class WorkoutCoordinator {
         }
     }
 
-    /// Minimum active-set duration before an isolated single-nod can complete the set,
-    /// preventing residual head motion immediately after starting a set from finishing it prematurely.
-    public var activeSetNodGuardSeconds: Double = 1.5
-
     private var tickTask: Task<Void, Never>?
     private var completionTeardownTask: Task<Void, Never>?
-    private var lastLiveActivityUpdate: Date = .distantPast
     private var lastResumePromptAt: Date = .distantPast
-    private var activeSetStartedAt: Date?
-    private var activeSetStartSampleTs: Double?
-    private var needsActiveSetGuard: Bool = false
 
     private var currentSessionStartedAt: Date?
     private var currentSessionExerciseNames: [String] = []
@@ -249,9 +236,18 @@ public final class WorkoutCoordinator {
     }
 
     public func registerCommandRouter() {
+        JimmyCommandRouter.onCardAction = { [weak self] action, version in
+            guard let self else { return }
+            if action == self.snapshot.phase.primaryAction || action == .addMinute {
+                self.perform(action, expectedVersion: version, source: "LiveActivity")
+            } else if self.snapshot.phase.primaryAction != nil {
+                self.reconcileOnForeground()
+            }
+            await self.liveActivity.flush()
+        }
         JimmyCommandRouter.onAdvance = { [weak self] in
             guard let self else { return "Jimmy is not ready." }
-            return self.handlePrimaryAdvance(source: "Siri / LiveActivity")
+            return self.handlePrimaryAdvance(source: "Siri")
         }
         JimmyCommandRouter.onAddRestSeconds = { [weak self] seconds in
             guard let self else { return "Jimmy is not ready." }
@@ -283,17 +279,14 @@ public final class WorkoutCoordinator {
         hasPersistedCurrentSession = false
 
         gestureDetector.reset()
+        latestSample = nil
         audioEngine.startKeepAlive()
         motionEngine.start()
         startIMURecordingIfNeeded()
 
-        let events = stateMachine.startWorkout(blocks: blocks, now: Date())
-        handleEvents(events)
         let now = Date()
-        snapshot = stateMachine.snapshot(now: now)
-        lastLiveActivitySyncKey = makeSyncKey(for: snapshot)
-        liveActivity.start(with: makeContentState(now: now), title: name)
-        startTickLoop()
+        let events = stateMachine.startWorkout(blocks: blocks, now: now)
+        publish(events, now: now, starting: true)
     }
 
     public func stopWorkout(saveHistory: Bool = true) {
@@ -306,7 +299,8 @@ public final class WorkoutCoordinator {
         _ = stateMachine.startWorkout(blocks: [], now: Date())
         currentSessionStartedAt = nil
         activePlanName = ""
-        refreshSnapshot()
+        snapshot = stateMachine.snapshot()
+        version = UUID()
         appendLog("Workout stopped")
     }
 
@@ -323,85 +317,80 @@ public final class WorkoutCoordinator {
 
     @discardableResult
     public func handlePrimaryAdvance(source: String = "UI") -> String {
-        let now = Date()
-        switch snapshot.phase {
-        case .idle, .completed:
-            if let firstPlan = plans.first, !firstPlan.blocks.isEmpty {
-                startWorkout(plan: firstPlan)
-                return "Started \(firstPlan.name)"
-            }
-            return "Create a workout plan first."
-        case .ready:
-            let events = stateMachine.triggerStart(now: now)
-            handleEvents(events)
-            refreshSnapshot(forceLiveActivity: true)
-            appendLog("[\(source)] Triggered Start")
-            return "Started \(snapshot.currentStep?.exerciseName ?? "set")"
-        case .rest:
-            let events = stateMachine.triggerStart(now: now)
-            handleEvents(events)
-            refreshSnapshot(forceLiveActivity: true)
-            appendLog("[\(source)] Ended Rest Early -> Ready")
-            return "Ready for \(snapshot.currentStep?.exerciseName ?? "set")"
-        case .active:
-            let events = stateMachine.completeActiveSet(now: now)
-            handleEvents(events)
-            refreshSnapshot(forceLiveActivity: true)
-            appendLog("[\(source)] Completed Set")
-            return "Set complete"
-        case .paused:
-            let events = stateMachine.resume(now: now)
-            handleEvents(events)
-            refreshSnapshot(forceLiveActivity: true)
-            appendLog("[\(source)] Resumed")
-            return "Resumed workout"
+        if let action = snapshot.phase.primaryAction {
+            return perform(action, expectedVersion: version, source: source)
         }
+        guard let plan = plans.first, !plan.blocks.isEmpty else { return "Create a workout plan first." }
+        startWorkout(plan: plan)
+        return "Started \(plan.name)"
     }
 
     @discardableResult
-    public func handleAddRestTime(seconds: Int = 60, source: String = "UI") -> String {
-        let events = stateMachine.addRestTime(seconds: seconds, now: Date())
-        guard !events.isEmpty else {
-            appendLog("[\(source)] AddRestTime ignored in phase \(snapshot.phase.rawValue)")
-            return "Not resting right now."
+    public func perform(
+        _ action: WorkoutAction, expectedVersion: UUID, source: String = "UI",
+        now: Date = Date()
+    ) -> String {
+        advanceTime(now: now)
+        guard expectedVersion == version else {
+            appendLog("[\(source)] Ignored stale \(action.rawValue)")
+            if snapshot.phase.primaryAction != nil {
+                liveActivity.update(with: presentation)
+            }
+            return "Workout already changed."
         }
-        handleEvents(events)
-        refreshSnapshot(forceLiveActivity: true)
+
+        let events: [StateMachineEvent]
+        let reply: String
+        switch action {
+        case .start, .endRest:
+            guard action == snapshot.phase.primaryAction else { return "Workout already changed." }
+            events = stateMachine.triggerStart(now: now)
+            reply = action == .start ? "Started set" : "Ready for the next set"
+        case .complete:
+            events = stateMachine.completeActiveSet(now: now)
+            reply = "Set complete"
+        case .resume:
+            events = stateMachine.resume(now: now)
+            reply = "Resumed workout"
+        case .addMinute:
+            return handleAddRestTime(seconds: 60, source: source, now: now)
+        case .skipSet:
+            events = stateMachine.skipCurrentSet(now: now)
+            reply = "Skipped set"
+        case .skipExercise:
+            events = stateMachine.skipCurrentExercise(now: now)
+            reply = "Skipped exercise"
+        case .undo:
+            events = stateMachine.undoRecentCompletion(now: now)
+            reply = "Restored previous set"
+        }
+        guard !events.isEmpty else { return "Action unavailable." }
+        publish(events, now: now)
+        appendLog("[\(source)] \(action.rawValue) → \(snapshot.phase.rawValue)")
+        return reply
+    }
+
+    @discardableResult
+    public func handleAddRestTime(seconds: Int = 60, source: String = "UI", now: Date = Date()) -> String {
+        advanceTime(now: now)
+        let events = stateMachine.addRestTime(seconds: seconds, now: now)
+        guard !events.isEmpty else { return "Not resting right now." }
+        publish(events, now: now)
+        appendLog("[\(source)] Added \(seconds)s")
         return "Added \(seconds) seconds of rest"
     }
 
     @discardableResult
-    public func handleSkipSet(source: String = "UI") -> String {
-        let events = stateMachine.skipCurrentSet(now: Date())
-        guard !events.isEmpty else { return "No set to skip." }
-        handleEvents(events)
-        refreshSnapshot(forceLiveActivity: true)
-        appendLog("[\(source)] Skipped set")
-        return "Skipped set"
-    }
-
-    @discardableResult
     public func handleSkipExercise(source: String = "UI") -> String {
-        let events = stateMachine.skipCurrentExercise(now: Date())
-        guard !events.isEmpty else { return "No exercise to skip." }
-        handleEvents(events)
-        refreshSnapshot(forceLiveActivity: true)
-        return "Skipped exercise"
-    }
-
-    public func handleUndoCompletion(source: String = "UI") {
-        let events = stateMachine.undoRecentCompletion(now: Date())
-        guard !events.isEmpty else { return }
-        handleEvents(events)
-        refreshSnapshot(forceLiveActivity: true)
-        appendLog("[\(source)] Undid set completion")
+        perform(.skipExercise, expectedVersion: version, source: source)
     }
 
     public func handlePause(reason: PauseReason, source: String = "UI") {
-        let events = stateMachine.pause(reason: reason, now: Date())
+        let now = Date()
+        advanceTime(now: now)
+        let events = stateMachine.pause(reason: reason, now: now)
         guard !events.isEmpty else { return }
-        handleEvents(events)
-        refreshSnapshot(forceLiveActivity: true)
+        publish(events, now: now)
         appendLog("[\(source)] Paused (\(reason.rawValue))")
     }
 
@@ -454,6 +443,7 @@ public final class WorkoutCoordinator {
     // MARK: - Private Wiring
 
     private func wireCallbacks() {
+        liveActivity.onLog = { [weak self] message in self?.appendLog(message) }
         audioEngine.onLog = { [weak self] msg in
             self?.appendLog(msg)
         }
@@ -494,155 +484,137 @@ public final class WorkoutCoordinator {
         guard stateMachine.phase == .paused else { return }
         guard now.timeIntervalSince(lastResumePromptAt) >= 3.0 else { return }
         lastResumePromptAt = now
-        _ = stateMachine.openResponseWindow(now: now)
         voiceEngine.speak(CoachCueFormatter.resumePrompt())
-        refreshSnapshot(forceLiveActivity: true)
     }
 
     func handleIncomingIMUSample(_ sample: IMUSample) {
-        latestSample = sample
         if isRecordingIMU {
             imuRecorder.append(sample)
             recordedSampleCount += 1
         }
         if let onCalibrationSample {
+            latestSample = sample
             onCalibrationSample(sample)
             return
         }
 
+        // CoreMotion timestamps use system uptime. A queued sample can arrive
+        // after a button or timer has already moved us to another set.
+        guard sample.ts >= inputBoundary else { return }
+        latestSample = sample
         let now = Date()
-        let snap = stateMachine.snapshot(now: now)
-        let allowNod: Bool
-        let allowShake: Bool
-
-        switch snap.phase {
-        case .ready:
-            activeSetStartedAt = nil
-            activeSetStartSampleTs = nil
-            allowNod = true
-            allowShake = true
-        case .active:
-            allowShake = false
-            if snap.currentStep?.kind == .timed {
-                // Timed sets auto-complete on countdown; disable nod so head motion cannot cut them short.
-                allowNod = false
-            } else if needsActiveSetGuard {
-                if activeSetStartSampleTs == nil {
-                    activeSetStartSampleTs = sample.ts
-                }
-                let sampleElapsed = activeSetStartSampleTs.map { sample.ts - $0 } ?? 0
-                let wallElapsed = activeSetStartedAt.map { now.timeIntervalSince($0) } ?? 0
-                if sampleElapsed >= activeSetNodGuardSeconds ||
-                    wallElapsed >= activeSetNodGuardSeconds {
-                    needsActiveSetGuard = false
-                    allowNod = true
-                } else {
-                    allowNod = false
-                }
-            } else {
-                allowNod = true
-            }
-        case .rest:
-            activeSetStartedAt = nil
-            activeSetStartSampleTs = nil
-            allowNod = false
-            allowShake = snap.canUndoCompletion
-        case .paused:
-            activeSetStartedAt = nil
-            activeSetStartSampleTs = nil
-            allowNod = true
-            allowShake = false
-        case .completed:
-            activeSetStartedAt = nil
-            activeSetStartSampleTs = nil
-            allowNod = false
-            allowShake = snap.canUndoCompletion
-        case .idle:
-            activeSetStartedAt = nil
-            activeSetStartSampleTs = nil
-            allowNod = false
-            allowShake = false
+        if let deadline = snapshot.deadline, now >= deadline {
+            advanceTime(now: now)
+            return
         }
+        let phase = snapshot.phase
+        guard let gesture = gestureDetector.process(
+            sample: sample, allowNod: phase.nodAction != nil, allowShake: phase == .ready
+        ) else { return }
 
-        let gesture = gestureDetector.process(
-            sample: sample,
-            allowNod: allowNod,
-            allowShake: allowShake
-        )
-        guard let gesture else { return }
-
+        let action: WorkoutAction
         switch gesture {
         case .nod:
-            appendLog("Gesture detected: Double Nod")
-            switch snap.phase {
-            case .ready, .paused, .active:
-                _ = handlePrimaryAdvance(source: "DoubleNod")
-            default:
-                break
-            }
+            guard let nodAction = phase.nodAction else { return }
+            action = nodAction
         case .shake:
-            appendLog("Gesture detected: Shake")
-            if snap.canUndoCompletion {
-                handleUndoCompletion(source: "ShakeUndo")
-            } else if snap.phase == .ready {
-                audioEngine.playChime(.confirm)
-                _ = handleSkipSet(source: "ShakeSkipSet")
-            }
+            action = .skipSet
+        }
+        perform(action, expectedVersion: version, source: "\(gesture) ts=\(sample.ts)")
+    }
+
+    public func reconcileOnForeground() {
+        advanceTime(now: Date())
+        if snapshot.phase.primaryAction != nil {
+            liveActivity.reconcile(with: presentation)
         }
     }
 
-    private func startTickLoop() {
+    private func advanceTime(now: Date) {
+        guard let wake = stateMachine.nextWake, now >= wake else { return }
+        let events = stateMachine.tick(now: now)
+        if events == [.restWarning15s] {
+            scheduleWake()
+            if (snapshot.deadline?.timeIntervalSince(now) ?? 0) > 14 {
+                playCues(events)
+            }
+        } else if !events.isEmpty {
+            publish(events, now: now)
+        }
+    }
+
+    private func scheduleWake() {
         tickTask?.cancel()
+        tickTask = nil
+        guard let wake = stateMachine.nextWake else { return }
         tickTask = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-                guard let self, !Task.isCancelled else { break }
-                let events = self.stateMachine.tick(now: Date())
-                if !events.isEmpty {
-                    self.handleEvents(events)
-                }
-                self.refreshSnapshot(forceLiveActivity: !events.isEmpty)
+            do {
+                try await Task.sleep(for: .seconds(max(0, wake.timeIntervalSinceNow)))
+            } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            if Date() < wake {
+                self.scheduleWake()
+            } else {
+                self.advanceTime(now: Date())
             }
         }
     }
 
-    private func handleEvents(_ events: [StateMachineEvent]) {
+    private func publish(_ events: [StateMachineEvent], now: Date, starting: Bool = false) {
+        snapshot = stateMachine.snapshot(now: now)
+        version = UUID()
+        inputBoundary = ProcessInfo.processInfo.systemUptime
+        gestureDetector.clearPendingGesture(at: latestSample)
+        if starting {
+            liveActivity.start(with: presentation, title: activePlanName)
+        } else {
+            liveActivity.update(with: presentation)
+        }
+        scheduleWake()
+        appendLog("\(version.uuidString.prefix(8)) \(snapshot.phase.rawValue) \(snapshot.currentStep?.setBadge ?? "-")")
+        for event in events {
+            switch event {
+            case .setCompleted: completedSetsCount += 1
+            case .completionUndone: completedSetsCount = max(0, completedSetsCount - 1)
+            case .workoutCompleted: scheduleCompletionTeardown()
+            default: break
+            }
+        }
+        playCues(events)
+    }
+
+    private func playCues(_ events: [StateMachineEvent]) {
+        Task { @MainActor [weak self, version] in
+            guard let self, self.version == version else { return }
+            self.handleCues(events)
+        }
+    }
+
+    private func handleCues(_ events: [StateMachineEvent]) {
         for event in events {
             switch event {
             case .workoutStarted(let step):
                 voiceEngine.speak(CoachCueFormatter.workoutStarted(step: step))
             case .setStarted:
-                gestureDetector.reset()
-                activeSetStartedAt = Date()
-                activeSetStartSampleTs = latestSample?.ts
-                needsActiveSetGuard = true
                 audioEngine.playChime(.confirm)
             case .setCompleted(_, let rest):
-                gestureDetector.clearPendingNod()
-                completedSetsCount += 1
                 audioEngine.playChime(.setDone)
-                if rest > 0 {
-                    voiceEngine.speak(CoachCueFormatter.restStarted(seconds: rest))
-                    appendLog("Entered rest: \(rest)s (shake within 8s to undo)")
+                if rest > 0 && snapshot.phase == .rest {
+                    voiceEngine.speak(CoachCueFormatter.restStarted(seconds: snapshot.remainingSeconds))
                 }
             case .completionUndone(let step):
-                completedSetsCount = max(0, completedSetsCount - 1)
-                completionTeardownTask?.cancel()
-                completionTeardownTask = nil
-                gestureDetector.reset()
-                needsActiveSetGuard = false
                 audioEngine.playChime(.undo)
                 appendLog("Restored \(step.exerciseName) \(step.setBadge)")
             case .restWarning15s:
-                voiceEngine.speak(CoachCueFormatter.restWarning15s())
+                if events.count == 1 { voiceEngine.speak(CoachCueFormatter.restWarning15s()) }
             case .restFinished(let nextStep):
-                gestureDetector.clearPendingNod()
                 voiceEngine.speak(CoachCueFormatter.nextSetReady(step: nextStep))
             case .restExtended(let added, _):
                 voiceEngine.speak(CoachCueFormatter.restExtended(addedSeconds: added))
             case .exerciseSkipped(_, let nextStep):
-                gestureDetector.clearPendingNod()
-                voiceEngine.speak(CoachCueFormatter.exerciseSkipped(nextStep: nextStep))
+                if let nextStep {
+                    voiceEngine.speak(CoachCueFormatter.exerciseSkipped(nextStep: nextStep))
+                }
             case .paused(let reason):
                 appendLog("Paused due to \(reason.displayTitle)")
             case .resumed(let restoredPhase):
@@ -650,23 +622,23 @@ public final class WorkoutCoordinator {
                 appendLog("Resumed -> \(restoredPhase.displayTitle)")
             case .workoutCompleted:
                 voiceEngine.speak(CoachCueFormatter.workoutCompleted())
-                scheduleCompletionTeardown()
             }
         }
     }
 
-    /// Keeps IMU recording and audio keep-alive active through the 3-second final-set undo window,
-    /// then persists the workout summary and releases background resources once the workout remains completed.
     private func scheduleCompletionTeardown() {
+        tickTask?.cancel()
+        motionEngine.stop()
+        let files = stopIMURecording()
+        persistCurrentSessionIfNeeded(files: files)
+        // Let the final voice cue play. Saving and stopping motion happen immediately.
         completionTeardownTask?.cancel()
-        let delaySeconds = WorkoutStateMachine.undoWindowDuration + 0.5
         completionTeardownTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(delaySeconds))
-            guard let self, !Task.isCancelled else { return }
-            guard self.stateMachine.phase == .completed else { return }
-            let files = self.tearDownBackgroundCapture()
-            self.persistCurrentSessionIfNeeded(files: files)
-            self.appendLog("Workout complete — released audio keep-alive and saved IMU session")
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            guard let self, self.snapshot.phase == .completed else { return }
+            self.audioEngine.stopKeepAlive()
+            self.liveActivity.endAll()
+            self.completionTeardownTask = nil
         }
     }
 
@@ -694,84 +666,33 @@ public final class WorkoutCoordinator {
         }
     }
 
-    private func makeSyncKey(for snap: WorkoutStateSnapshot) -> LiveActivitySyncKey {
-        LiveActivitySyncKey(
-            phase: snap.phase,
-            stepID: snap.currentStep?.id,
-            isExtraRest: snap.isExtraRestActive,
-            pauseReason: snap.pauseReason
-        )
-    }
-
-    private func refreshSnapshot(forceLiveActivity: Bool = false) {
-        let now = Date()
-        snapshot = stateMachine.snapshot(now: now)
-        let key = makeSyncKey(for: snapshot)
-        // Guarantee Live Activity stays strictly in lock-step on EVERY state transition
-        // (phase, set, extra-rest, or pause reason change), plus explicit forced updates (e.g. +1m rest).
-        if forceLiveActivity || key != lastLiveActivitySyncKey {
-            lastLiveActivitySyncKey = key
-            lastLiveActivityUpdate = now
-            liveActivity.update(with: makeContentState(now: now))
-        }
-    }
-
-    public func makeContentState(now: Date = Date()) -> JimmyActivityAttributes.ContentState {
+    public var presentation: JimmyActivityAttributes.ContentState {
         let step = snapshot.currentStep
-        let showsCountdown = snapshot.phase == .rest
-            || (snapshot.phase == .active && step?.kind == .timed)
-
-        let timerStart: Date?
-        let timerEnd: Date?
-        let isCountdown: Bool
-        let isExtraRest = snapshot.phase == .ready && snapshot.isExtraRestActive
-
-        if showsCountdown && snapshot.remainingSeconds > 0 {
-            timerStart = now
-            timerEnd = now.addingTimeInterval(TimeInterval(snapshot.remainingSeconds))
-            isCountdown = true
-        } else if snapshot.phase == .active {
-            // Rep-based ACTIVE set: native SpringBoard count-up elapsed clock.
-            let elapsedStart = now.addingTimeInterval(-TimeInterval(snapshot.elapsedSeconds))
-            timerStart = elapsedStart
-            timerEnd = elapsedStart.addingTimeInterval(3600)
-            isCountdown = false
-        } else if isExtraRest {
-            let extraStart = now.addingTimeInterval(-TimeInterval(snapshot.extraRestSeconds))
-            timerStart = extraStart
-            timerEnd = extraStart.addingTimeInterval(3600)
-            isCountdown = false
-        } else {
-            timerStart = nil
-            timerEnd = nil
-            isCountdown = false
-        }
-
+        let extra = snapshot.isExtraRestActive
+        let paused = snapshot.phase == .paused
+        let showClock = snapshot.deadline != nil || extra
+        let extraEnd = snapshot.phaseStartedAt.addingTimeInterval(8 * 3600)
+        let frozen = extra ? snapshot.extraRestSeconds : snapshot.remainingSeconds
         return JimmyActivityAttributes.ContentState(
             exerciseName: step?.exerciseName ?? "Jimmy",
-            setBadge: step?.setBadge ?? "-",
+            setBadge: step?.setBadge ?? "",
             targetBadge: step?.targetBadge ?? "",
             phase: snapshot.phase,
-            countdownSeconds: showsCountdown ? snapshot.remainingSeconds : 0,
-            extraRestSeconds: snapshot.extraRestSeconds,
-            timerStartDate: timerStart,
-            timerEndDate: timerEnd,
-            isCountdown: isCountdown,
-            isExtraRest: isExtraRest,
+            timerStartDate: showClock ? snapshot.phaseStartedAt : nil,
+            timerEndDate: paused ? nil : (extra ? extraEnd : snapshot.deadline),
             pauseReason: snapshot.pauseReason,
-            isResponseWindowOpen: snapshot.phase == .ready || snapshot.phase == .paused
+            frozenSeconds: paused && (extra || frozen > 0) ? frozen : nil,
+            version: version,
+            shortSet: step.map { "\($0.setIndex)/\($0.totalSets)" },
+            targetReps: step?.kind == .reps ? (step?.targetReps ?? 10) : nil,
+            targetSeconds: step?.kind == .timed ? (step?.targetDuration ?? 60) : nil,
+            loadKg: step?.loadKg
         )
-    }
-
-    public func formatClock(_ totalSeconds: Int) -> String {
-        let mins = totalSeconds / 60
-        let secs = totalSeconds % 60
-        return String(format: "%02d:%02d", mins, secs)
     }
 
     public func appendLog(_ message: String) {
         let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm:ss.S"
+        formatter.dateFormat = "HH:mm:ss.SSS"
         let line = "[\(formatter.string(from: Date()))] \(message)"
         eventLogs.insert(line, at: 0)
         if eventLogs.count > 120 {

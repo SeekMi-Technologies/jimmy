@@ -23,18 +23,15 @@ public struct WorkoutStateSnapshot: Equatable, Sendable {
     public let remainingSeconds: Int
     public let extraRestSeconds: Int
     public let isExtraRestActive: Bool
-    public let isInResponseWindow: Bool
+    public let phaseStartedAt: Date
+    public let deadline: Date?
     public let canUndoCompletion: Bool
-    public let undoRemainingSeconds: Int
     public let pauseReason: PauseReason?
     public let activeIMULabel: String
     public let activeSetIndex: Int
 }
 
 public final class WorkoutStateMachine: @unchecked Sendable {
-    public static let responseWindowDuration: TimeInterval = 7.0
-    public static let undoWindowDuration: TimeInterval = 8.0
-
     public private(set) var steps: [WorkoutStep] = []
     public private(set) var stepIndex: Int = 0
     public private(set) var phase: WorkoutPhase = .idle
@@ -44,11 +41,9 @@ public final class WorkoutStateMachine: @unchecked Sendable {
     private var restDurationSeconds: Int = 0
     private var hasEmitted15sWarning: Bool = false
     private var isExtraRestActive: Bool = false
-    private var responseWindowEnd: Date = .distantPast
 
-    private var undoDeadline: Date = .distantPast
     private var undoPreviousStepIndex: Int?
-    private var undoPreviousActiveStart: Date?
+    private var undoElapsed: TimeInterval?
 
     private var pausedFromPhase: WorkoutPhase?
     private var pausedAt: Date?
@@ -69,18 +64,17 @@ public final class WorkoutStateMachine: @unchecked Sendable {
         pausedFromPhase = nil
         pausedAt = nil
         clearUndo()
+        isExtraRestActive = false
+        phaseStartedAt = now
 
         guard let first = steps.first else {
-            phase = .completed
-            return [.workoutCompleted]
+            phase = .idle
+            return []
         }
 
         phase = .ready
-        phaseStartedAt = now
         restDurationSeconds = 0
         hasEmitted15sWarning = false
-        isExtraRestActive = false
-        responseWindowEnd = now.addingTimeInterval(Self.responseWindowDuration)
         return [.workoutStarted(first)]
     }
 
@@ -95,17 +89,14 @@ public final class WorkoutStateMachine: @unchecked Sendable {
             restDurationSeconds = 0
             hasEmitted15sWarning = false
             isExtraRestActive = false
-            responseWindowEnd = .distantPast
             return [.setStarted(step)]
         case .rest:
-            // Ending rest early enters READY first so the user gets the pre-set voice cue & prompt.
-            clearUndo()
+            // Keep manual undo available until the next set begins.
             phase = .ready
             phaseStartedAt = now
             restDurationSeconds = 0
             hasEmitted15sWarning = false
             isExtraRestActive = false
-            responseWindowEnd = now.addingTimeInterval(Self.responseWindowDuration)
             return [.restFinished(nextStep: step)]
         default:
             return []
@@ -116,15 +107,20 @@ public final class WorkoutStateMachine: @unchecked Sendable {
     public func completeActiveSet(now: Date = Date()) -> [StateMachineEvent] {
         guard phase == .active, let completedStep = currentStep else { return [] }
 
-        undoPreviousStepIndex = stepIndex
-        undoPreviousActiveStart = phaseStartedAt
-        undoDeadline = now.addingTimeInterval(Self.undoWindowDuration)
+        clearUndo()
+        let elapsed = max(0, now.timeIntervalSince(phaseStartedAt))
 
         let isLastStep = stepIndex >= steps.count - 1
         if isLastStep {
             phase = .completed
             phaseStartedAt = now
             return [.setCompleted(completedStep, restSeconds: 0), .workoutCompleted]
+        }
+
+        // A manual undo restores the elapsed training time, excluding rest.
+        if completedStep.kind == .reps || elapsed < TimeInterval(completedStep.targetDuration ?? 60) {
+            undoPreviousStepIndex = stepIndex
+            undoElapsed = elapsed
         }
 
         let nextStep = steps[stepIndex + 1]
@@ -136,7 +132,6 @@ public final class WorkoutStateMachine: @unchecked Sendable {
             phase = .ready
             phaseStartedAt = now
             restDurationSeconds = 0
-            responseWindowEnd = now.addingTimeInterval(Self.responseWindowDuration)
             return [.setCompleted(completedStep, restSeconds: 0), .restFinished(nextStep: nextStep)]
         }
 
@@ -144,22 +139,21 @@ public final class WorkoutStateMachine: @unchecked Sendable {
         phaseStartedAt = now
         restDurationSeconds = completedStep.restSeconds
         hasEmitted15sWarning = completedStep.restSeconds <= 15
-        responseWindowEnd = .distantPast
         return [.setCompleted(completedStep, restSeconds: completedStep.restSeconds)]
     }
 
     @discardableResult
     public func undoRecentCompletion(now: Date = Date()) -> [StateMachineEvent] {
-        guard now <= undoDeadline,
+        guard phase == .ready || phase == .rest,
               let prevIndex = undoPreviousStepIndex,
-              let prevStart = undoPreviousActiveStart,
+              let elapsed = undoElapsed,
               prevIndex < steps.count else {
             return []
         }
 
         stepIndex = prevIndex
         phase = .active
-        phaseStartedAt = prevStart
+        phaseStartedAt = now.addingTimeInterval(-elapsed)
         restDurationSeconds = 0
         hasEmitted15sWarning = false
         isExtraRestActive = false
@@ -188,7 +182,6 @@ public final class WorkoutStateMachine: @unchecked Sendable {
             restDurationSeconds = 0
             hasEmitted15sWarning = false
             isExtraRestActive = false
-            responseWindowEnd = now.addingTimeInterval(Self.responseWindowDuration)
             return [.exerciseSkipped(skippedName: skippedLabel, nextStep: steps[nextIndex])]
         } else {
             phase = .completed
@@ -215,7 +208,6 @@ public final class WorkoutStateMachine: @unchecked Sendable {
             restDurationSeconds = 0
             hasEmitted15sWarning = false
             isExtraRestActive = false
-            responseWindowEnd = now.addingTimeInterval(Self.responseWindowDuration)
             return [.exerciseSkipped(skippedName: skippedName, nextStep: steps[nextIndex])]
         } else {
             phase = .completed
@@ -236,13 +228,12 @@ public final class WorkoutStateMachine: @unchecked Sendable {
                 hasEmitted15sWarning = false
             }
             return [.restExtended(addedSeconds: seconds, totalRemaining: remaining)]
-        case .ready where stepIndex > 0:
+        case .ready where isExtraRestActive:
             phase = .rest
             phaseStartedAt = now
             restDurationSeconds = seconds
             hasEmitted15sWarning = seconds <= 15
             isExtraRestActive = false
-            responseWindowEnd = .distantPast
             return [.restExtended(addedSeconds: seconds, totalRemaining: seconds)]
         default:
             return []
@@ -256,7 +247,6 @@ public final class WorkoutStateMachine: @unchecked Sendable {
         pausedAt = now
         pauseReason = reason
         phase = .paused
-        responseWindowEnd = .distantPast
         return [.paused(reason)]
     }
 
@@ -271,51 +261,46 @@ public final class WorkoutStateMachine: @unchecked Sendable {
         pauseReason = nil
         pausedFromPhase = nil
         pausedAt = nil
-        if originalPhase == .ready {
-            responseWindowEnd = now.addingTimeInterval(Self.responseWindowDuration)
-        }
         return [.resumed(originalPhase)]
     }
 
-    @discardableResult
-    public func openResponseWindow(now: Date = Date()) -> Date {
-        responseWindowEnd = now.addingTimeInterval(Self.responseWindowDuration)
-        return responseWindowEnd
+    public var deadline: Date? {
+        switch phase {
+        case .active where currentStep?.kind == .timed:
+            return phaseStartedAt.addingTimeInterval(TimeInterval(currentStep?.targetDuration ?? 60))
+        case .rest:
+            return phaseStartedAt.addingTimeInterval(TimeInterval(restDurationSeconds))
+        default:
+            return nil
+        }
+    }
+
+    public var nextWake: Date? {
+        if phase == .rest && !hasEmitted15sWarning {
+            return deadline?.addingTimeInterval(-15)
+        }
+        return deadline
     }
 
     @discardableResult
     public func tick(now: Date = Date()) -> [StateMachineEvent] {
         var events: [StateMachineEvent] = []
-        switch phase {
-        case .active:
-            if let step = currentStep,
-               step.kind == .timed,
-               let target = step.targetDuration {
-                let elapsed = Int(now.timeIntervalSince(phaseStartedAt))
-                if elapsed >= target {
-                    events.append(contentsOf: completeActiveSet(now: now))
-                }
-            }
-        case .rest:
-            let elapsed = Int(now.timeIntervalSince(phaseStartedAt))
-            let remaining = restDurationSeconds - elapsed
-            if remaining <= 15 && remaining > 0 && !hasEmitted15sWarning {
-                hasEmitted15sWarning = true
-                events.append(.restWarning15s)
-            }
-            if remaining <= 0 {
-                phase = .ready
-                phaseStartedAt = now
-                restDurationSeconds = 0
-                hasEmitted15sWarning = false
-                isExtraRestActive = true
-                responseWindowEnd = now.addingTimeInterval(Self.responseWindowDuration)
-                if let next = currentStep {
-                    events.append(.restFinished(nextStep: next))
-                }
-            }
-        default:
-            break
+        // A delayed wake can cross both the work and rest deadlines.
+        if phase == .active, let end = deadline, now >= end {
+            events = completeActiveSet(now: end)
+            clearUndo()
+        }
+        guard phase == .rest, let end = deadline else { return events }
+        if now >= end, let next = currentStep {
+            phase = .ready
+            phaseStartedAt = end
+            restDurationSeconds = 0
+            hasEmitted15sWarning = false
+            isExtraRestActive = true
+            events.append(.restFinished(nextStep: next))
+        } else if !hasEmitted15sWarning && end.timeIntervalSince(now) <= 15 {
+            hasEmitted15sWarning = true
+            events.append(.restWarning15s)
         }
         return events
     }
@@ -331,8 +316,8 @@ public final class WorkoutStateMachine: @unchecked Sendable {
             remaining = max(0, restDurationSeconds - elapsed)
             extraRest = 0
         case .active:
-            if let target = currentStep?.targetDuration, currentStep?.kind == .timed {
-                remaining = max(0, target - elapsed)
+            if currentStep?.kind == .timed {
+                remaining = max(0, (currentStep?.targetDuration ?? 60) - elapsed)
             } else {
                 remaining = 0
             }
@@ -343,6 +328,9 @@ public final class WorkoutStateMachine: @unchecked Sendable {
         case .paused:
             if pausedFromPhase == .rest {
                 remaining = max(0, restDurationSeconds - elapsed)
+                extraRest = 0
+            } else if pausedFromPhase == .active && currentStep?.kind == .timed {
+                remaining = max(0, (currentStep?.targetDuration ?? 60) - elapsed)
                 extraRest = 0
             } else if pausedFromPhase == .ready {
                 remaining = 0
@@ -370,8 +358,6 @@ public final class WorkoutStateMachine: @unchecked Sendable {
 
         let activeSetIndex: Int = (phase == .active) ? (currentStep?.setIndex ?? 0) : 0
 
-        let undoRemaining = now <= undoDeadline ? max(1, Int(ceil(undoDeadline.timeIntervalSince(now)))) : 0
-
         return WorkoutStateSnapshot(
             phase: phase,
             currentStep: currentStep,
@@ -381,9 +367,9 @@ public final class WorkoutStateMachine: @unchecked Sendable {
             remainingSeconds: remaining,
             extraRestSeconds: extraRest,
             isExtraRestActive: isExtraRestActive,
-            isInResponseWindow: now <= responseWindowEnd,
-            canUndoCompletion: now <= undoDeadline,
-            undoRemainingSeconds: undoRemaining,
+            phaseStartedAt: phaseStartedAt,
+            deadline: deadline,
+            canUndoCompletion: undoPreviousStepIndex != nil && (phase == .ready || phase == .rest),
             pauseReason: pauseReason,
             activeIMULabel: label,
             activeSetIndex: activeSetIndex
@@ -391,8 +377,7 @@ public final class WorkoutStateMachine: @unchecked Sendable {
     }
 
     private func clearUndo() {
-        undoDeadline = .distantPast
         undoPreviousStepIndex = nil
-        undoPreviousActiveStart = nil
+        undoElapsed = nil
     }
 }

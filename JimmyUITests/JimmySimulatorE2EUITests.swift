@@ -70,7 +70,7 @@ final class JimmySimulatorE2EUITests: XCTestCase {
         app.buttons["Start Workout"].tap()
         XCTAssertTrue(app.staticTexts["READY"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Weighted Pull-Up"].exists)
-        XCTAssertTrue(app.staticTexts["Double-Nod to Start · Shake to Skip"].exists)
+        XCTAssertFalse(app.staticTexts["Double-Nod to Start · Shake to Skip"].exists)
         saveScreenshot(app: app, name: "04-active-workout-ready")
 
         // 4. Open Debug sheet on top of ActiveWorkoutView -> trigger 50Hz mock Double Nod (Yes) -> ACTIVE
@@ -79,44 +79,43 @@ final class JimmySimulatorE2EUITests: XCTestCase {
         XCTAssertTrue(doubleNodButton.waitForExistence(timeout: 3))
         doubleNodButton.tap()
         Thread.sleep(forTimeInterval: 1.4)
-        app.buttons["Done"].tap()
+        app.navigationBars["Debug & Hardware"].buttons["Done"].tap()
 
         XCTAssertTrue(app.staticTexts["ACTIVE"].waitForExistence(timeout: 3))
-        // Reps set must show Elapsed, NOT a countdown
+        // Reps show the target.
         XCTAssertFalse(app.staticTexts["Time Remaining"].exists)
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Elapsed")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", " reps")).firstMatch.exists)
         saveScreenshot(app: app, name: "05-active-reps-no-countdown")
 
-        // 5. Wait past 1.5s active guard -> trigger Double Nod (Yes) -> REST countdown immediately
-        Thread.sleep(forTimeInterval: 1.8)
+        // 5. Trigger Double Nod (Yes) -> REST countdown immediately
         app.buttons["Debug"].tap()
         XCTAssertTrue(doubleNodButton.waitForExistence(timeout: 3))
         doubleNodButton.tap()
         Thread.sleep(forTimeInterval: 1.4)
-        app.buttons["Done"].tap()
+        app.navigationBars["Debug & Hardware"].buttons["Done"].tap()
 
         XCTAssertTrue(app.staticTexts["REST"].waitForExistence(timeout: 3))
-        XCTAssertTrue(app.staticTexts["Rest Countdown"].exists)
+        XCTAssertTrue(app.staticTexts["Next · Weighted Pull-Up"].exists)
         saveScreenshot(app: app, name: "06-rest-countdown")
 
         // 7. End Rest Early -> READY (Pull-Up Set 2/2) -> Start Set -> Complete Set -> free transition directly to Bodyweight Squat READY (no REST)
-        let endRestEarly = app.buttons["End Rest Early"]
+        let endRestEarly = app.buttons["End Rest"]
         XCTAssertTrue(endRestEarly.waitForExistence(timeout: 3))
         endRestEarly.tap()
         XCTAssertTrue(app.staticTexts["READY"].waitForExistence(timeout: 3))
-        app.buttons["Start Set"].tap()
+        app.buttons["Start"].tap()
         XCTAssertTrue(app.staticTexts["ACTIVE"].waitForExistence(timeout: 3))
-        app.buttons["Complete Set"].tap()
+        app.buttons["Done"].tap()
 
         // Free exercise transition: lands directly in Bodyweight Squat READY without Rest Countdown
         XCTAssertTrue(app.staticTexts["READY"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.staticTexts["Bodyweight Squat"].waitForExistence(timeout: 3))
-        XCTAssertFalse(app.staticTexts["Rest Countdown"].exists)
+        XCTAssertFalse(app.staticTexts["REST"].exists)
 
-        app.buttons["Start Set"].tap()
+        app.buttons["Start"].tap()
         XCTAssertTrue(app.staticTexts["ACTIVE"].waitForExistence(timeout: 3))
 
-        app.buttons["Complete Set"].tap()
+        app.buttons["Done"].tap()
         XCTAssertTrue(app.staticTexts["Workout Complete"].waitForExistence(timeout: 3))
         saveScreenshot(app: app, name: "07-workout-complete")
 

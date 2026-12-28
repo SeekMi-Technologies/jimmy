@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct RootTabView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @Bindable var coordinator: WorkoutCoordinator
     @State private var showDebugSheet = false
     @State private var showCalibrationSheet = false
@@ -40,6 +41,9 @@ struct RootTabView: View {
         }
         .sheet(isPresented: $showDebugSheet) {
             DebugSheetView(coordinator: coordinator)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { coordinator.reconcileOnForeground() }
         }
         .onChange(of: coordinator.snapshot.phase) { _, newPhase in
             if newPhase != .idle && newPhase != .completed && !showActiveWorkout {

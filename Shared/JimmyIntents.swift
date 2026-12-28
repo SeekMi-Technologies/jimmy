@@ -3,9 +3,34 @@ import Foundation
 
 @MainActor
 public enum JimmyCommandRouter {
+    public static var onCardAction: ((WorkoutAction, UUID) async -> Void)?
     public static var onAdvance: (() -> String)?
     public static var onAddRestSeconds: ((Int) -> String)?
     public static var onSkipExercise: (() -> String)?
+}
+
+/// Widget actions must never fall back to Siri's context-sensitive advance.
+public struct WorkoutCardIntent: LiveActivityIntent {
+    public static let title: LocalizedStringResource = "Workout Control"
+    public static let isDiscoverable = false
+
+    @Parameter(title: "Action") public var action: String
+    @Parameter(title: "Version") public var version: String
+
+    public init() {}
+
+    public init(_ action: WorkoutAction, version: UUID) {
+        self.action = action.rawValue
+        self.version = version.uuidString
+    }
+
+    @MainActor
+    public func perform() async throws -> some IntentResult {
+        if let command = WorkoutAction(rawValue: action), let id = UUID(uuidString: version) {
+            await JimmyCommandRouter.onCardAction?(command, id)
+        }
+        return .result()
+    }
 }
 
 public struct AdvanceWorkoutIntent: LiveActivityIntent {
