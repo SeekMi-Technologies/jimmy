@@ -116,6 +116,13 @@ public final class HeadGestureDetector: @unchecked Sendable {
         self.config = config
     }
 
+    /// Clears any in-flight nod confirmation without erasing shake cooldown or rhythmic-bobbing history.
+    public func clearPendingNod() {
+        nodPhaseSign = 0
+        nodPhaseStartTs = -10
+        pendingNodTs = nil
+    }
+
     public func reset() {
         nodPhaseSign = 0
         nodPhaseStartTs = -10

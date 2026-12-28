@@ -464,7 +464,7 @@ public final class WorkoutCoordinator {
                 needsActiveSetGuard = true
                 audioEngine.playChime(.confirm)
             case .setCompleted(_, let rest):
-                gestureDetector.reset()
+                gestureDetector.clearPendingNod()
                 completedSetsCount += 1
                 audioEngine.playChime(.setDone)
                 if rest > 0 {
@@ -482,12 +482,12 @@ public final class WorkoutCoordinator {
             case .restWarning15s:
                 voiceEngine.speak(CoachCueFormatter.restWarning15s())
             case .restFinished(let nextStep):
-                gestureDetector.reset()
+                gestureDetector.clearPendingNod()
                 voiceEngine.speak(CoachCueFormatter.nextSetReady(step: nextStep))
             case .restExtended(let added, _):
                 voiceEngine.speak(CoachCueFormatter.restExtended(addedSeconds: added))
             case .exerciseSkipped(_, let nextStep):
-                gestureDetector.reset()
+                gestureDetector.clearPendingNod()
                 voiceEngine.speak(CoachCueFormatter.exerciseSkipped(nextStep: nextStep))
             case .paused(let reason):
                 appendLog("Paused due to \(reason.displayTitle)")
