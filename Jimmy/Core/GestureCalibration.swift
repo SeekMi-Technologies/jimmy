@@ -286,6 +286,7 @@ public enum GestureCalibrator {
         var peaks: [Double] = []
         var currentPeak = 0.0
         var inBurst = false
+        var hasSplitBurst = false
         var burstStartTs = -100.0
         var lastActiveTs = -100.0
 
@@ -294,6 +295,7 @@ public enum GestureCalibrator {
             if mag >= minPeak {
                 if !inBurst && (s.ts - lastActiveTs) >= 0.22 {
                     inBurst = true
+                    hasSplitBurst = false
                     burstStartTs = s.ts
                     currentPeak = mag
                 } else if inBurst {
@@ -302,18 +304,22 @@ public enum GestureCalibrator {
                     if (s.ts - burstStartTs) >= 0.55 {
                         peaks.append(currentPeak)
                         burstStartTs = s.ts
+                        hasSplitBurst = true
                         currentPeak = mag
                     }
                 }
                 lastActiveTs = s.ts
             } else if inBurst && (s.ts - lastActiveTs) >= 0.20 {
-                peaks.append(currentPeak)
+                if !hasSplitBurst || (lastActiveTs - burstStartTs) >= 0.25 {
+                    peaks.append(currentPeak)
+                }
                 currentPeak = 0
                 inBurst = false
+                hasSplitBurst = false
             }
         }
 
-        if inBurst && currentPeak >= minPeak {
+        if inBurst && currentPeak >= minPeak && (!hasSplitBurst || (lastActiveTs - burstStartTs) >= 0.25) {
             peaks.append(currentPeak)
         }
         return peaks
@@ -404,6 +410,7 @@ public final class CalibrationSessionEngine: @unchecked Sendable {
 
     private var stepStartTs: Double?
     private var inBurst: Bool = false
+    private var hasSplitBurst: Bool = false
     private var burstStartTs: Double = -100
     private var lastActiveTs: Double = -100
     private var completedBursts: Int = 0
@@ -427,6 +434,7 @@ public final class CalibrationSessionEngine: @unchecked Sendable {
         shakeSamples.removeAll()
         stepStartTs = nil
         inBurst = false
+        hasSplitBurst = false
         burstStartTs = -100
         lastActiveTs = -100
         completedBursts = 0
@@ -524,16 +532,21 @@ public final class CalibrationSessionEngine: @unchecked Sendable {
         if mag >= burstThreshold {
             if !inBurst && (sample.ts - lastActiveTs) >= 0.25 {
                 inBurst = true
+                hasSplitBurst = false
                 burstStartTs = sample.ts
             } else if inBurst && (sample.ts - burstStartTs) >= 0.55 {
                 // Continuous unpaused repetition (e.g. continuous left-right shakes)
                 burstStartTs = sample.ts
+                hasSplitBurst = true
                 repCompleted = true
             }
             lastActiveTs = sample.ts
         } else if inBurst && (sample.ts - lastActiveTs) >= 0.20 {
+            if !hasSplitBurst || (lastActiveTs - burstStartTs) >= 0.25 {
+                repCompleted = true
+            }
             inBurst = false
-            repCompleted = true
+            hasSplitBurst = false
         }
 
         if repCompleted {
@@ -542,6 +555,7 @@ public final class CalibrationSessionEngine: @unchecked Sendable {
                 if completedBursts >= targetRepetitions {
                     completedBursts = 0
                     inBurst = false
+                    hasSplitBurst = false
                     lastActiveTs = -100
                     step = .shake(completed: 0, target: targetRepetitions)
                     return [.burstRecorded(step: .nod(completed: targetRepetitions, target: targetRepetitions)), .stepEntered(step)]

@@ -296,4 +296,21 @@ struct GestureCalibrationTests {
         #expect(fittedProfile != nil)
         #expect(fittedProfile?.isPersonalized == true)
     }
+
+    @Test func slowSingleNodDoesNotDoubleCountOnSettle() {
+        let engine = CalibrationSessionEngine(stillnessDuration: 2.0, targetRepetitions: 3)
+        let still = makeSamples(startTs: 0, count: 110) { _ in Vec3(x: 0.02, y: 0.01, z: 0.02) }
+        for s in still { _ = engine.ingest(s) }
+        #expect(engine.step == .nod(completed: 0, target: 3))
+
+        // Single slow nod lasting 0.62s active + 0.30s settle
+        var slowNod = makeSamples(startTs: 3.0, count: 31) { i in
+            let phase = Double(i) / 31.0 * 2.0 * .pi
+            return Vec3(x: -sin(phase) * 1.8, y: 0, z: 0)
+        }
+        slowNod += makeSamples(startTs: 3.62, count: 20) { _ in .zero }
+
+        for s in slowNod { _ = engine.ingest(s) }
+        #expect(engine.step == .nod(completed: 1, target: 3))
+    }
 }
