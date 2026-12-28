@@ -72,6 +72,9 @@ public final class WorkoutCoordinator {
     public func startDemoWorkout(blocks: [ExerciseBlock] = DemoWorkout.stage1Sample) {
         completionTeardownTask?.cancel()
         completionTeardownTask = nil
+        if imuRecorder.isRecording {
+            stopIMURecording()
+        }
         audioEngine.startKeepAlive()
         motionEngine.start()
         startIMURecordingIfNeeded()
