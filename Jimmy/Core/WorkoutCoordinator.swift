@@ -142,8 +142,9 @@ public final class WorkoutCoordinator {
         guard !blocks.isEmpty else { return }
         completionTeardownTask?.cancel()
         completionTeardownTask = nil
-        if isRecordingIMU {
-            stopIMURecording()
+        let previousFiles = isRecordingIMU ? stopIMURecording() : nil
+        if stateMachine.phase == .completed {
+            persistCurrentSessionIfNeeded(files: previousFiles)
         }
 
         activePlanName = name
