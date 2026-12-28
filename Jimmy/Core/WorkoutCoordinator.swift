@@ -52,6 +52,7 @@ public final class WorkoutCoordinator {
     private var completionTeardownTask: Task<Void, Never>?
     private var lastLiveActivityUpdate: Date = .distantPast
     private var lastResumePromptAt: Date = .distantPast
+    private var activeSetStartedAt: Date?
     private var activeSetStartSampleTs: Double?
     private var needsActiveSetGuard: Bool = false
 
@@ -285,15 +286,18 @@ public final class WorkoutCoordinator {
             recordedSampleCount += 1
         }
 
-        let snap = stateMachine.snapshot(now: Date())
+        let now = Date()
+        let snap = stateMachine.snapshot(now: now)
         let allowActiveDoubleNod: Bool
         if snap.phase == .active {
             if needsActiveSetGuard {
                 if activeSetStartSampleTs == nil {
                     activeSetStartSampleTs = sample.ts
                 }
-                if let startTs = activeSetStartSampleTs,
-                   (sample.ts - startTs) >= activeSetDoubleNodGuardSeconds {
+                let sampleElapsed = activeSetStartSampleTs.map { sample.ts - $0 } ?? 0
+                let wallElapsed = activeSetStartedAt.map { now.timeIntervalSince($0) } ?? 0
+                if sampleElapsed >= activeSetDoubleNodGuardSeconds ||
+                    wallElapsed >= activeSetDoubleNodGuardSeconds {
                     needsActiveSetGuard = false
                     allowActiveDoubleNod = true
                 } else {
@@ -303,6 +307,7 @@ public final class WorkoutCoordinator {
                 allowActiveDoubleNod = true
             }
         } else {
+            activeSetStartedAt = nil
             activeSetStartSampleTs = nil
             allowActiveDoubleNod = false
         }
@@ -348,7 +353,8 @@ public final class WorkoutCoordinator {
                 audioEngine.speakCue("\(step.exerciseName)第\(step.setIndex)组")
             case .setStarted:
                 gestureDetector.reset()
-                activeSetStartSampleTs = nil
+                activeSetStartedAt = Date()
+                activeSetStartSampleTs = latestSample?.ts
                 needsActiveSetGuard = true
                 audioEngine.playChime(.confirm)
             case .setCompleted(_, let rest):
