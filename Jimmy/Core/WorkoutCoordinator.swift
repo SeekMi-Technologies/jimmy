@@ -411,13 +411,13 @@ public final class WorkoutCoordinator {
 
     func handleIncomingIMUSample(_ sample: IMUSample) {
         latestSample = sample
-        if let onCalibrationSample {
-            onCalibrationSample(sample)
-            return
-        }
         if isRecordingIMU {
             imuRecorder.append(sample)
             recordedSampleCount += 1
+        }
+        if let onCalibrationSample {
+            onCalibrationSample(sample)
+            return
         }
 
         let now = Date()
