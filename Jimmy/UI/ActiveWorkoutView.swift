@@ -250,7 +250,7 @@ struct ActiveWorkoutView: View {
                         .tint(.orange)
                     }
 
-                    if snap.phase == .rest || snap.phase == .ready {
+                    if snap.phase == .rest || (snap.phase == .ready && snap.stepIndex > 0) {
                         Button {
                             _ = coordinator.handleAddRestTime(seconds: 60, source: "UI")
                         } label: {

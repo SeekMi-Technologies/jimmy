@@ -79,7 +79,7 @@ struct JimmyLiveActivityWidget: Widget {
                                     .foregroundStyle(.secondary)
                             }
                             Spacer()
-                            if context.state.phase == .rest || context.state.phase == .ready {
+                            if context.state.phase == .rest || context.state.isExtraRest {
                                 Button(intent: AddRestTimeIntent(minutes: 1)) {
                                     Text("+1m")
                                         .font(.caption.bold())
