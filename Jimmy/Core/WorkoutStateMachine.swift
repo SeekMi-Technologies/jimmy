@@ -127,17 +127,17 @@ public final class WorkoutStateMachine: @unchecked Sendable {
             return [.setCompleted(completedStep, restSeconds: 0), .workoutCompleted]
         }
 
+        let nextStep = steps[stepIndex + 1]
+        let isChangingExercise = nextStep.blockID != completedStep.blockID
         stepIndex += 1
         isExtraRestActive = false
-        if completedStep.restSeconds <= 0 {
+        // Free exercise transition (no rest countdown or extra-rest clock) when switching to a new exercise block.
+        if isChangingExercise || completedStep.restSeconds <= 0 {
             phase = .ready
             phaseStartedAt = now
             restDurationSeconds = 0
             responseWindowEnd = now.addingTimeInterval(Self.responseWindowDuration)
-            if let next = currentStep {
-                return [.setCompleted(completedStep, restSeconds: 0), .restFinished(nextStep: next)]
-            }
-            return [.setCompleted(completedStep, restSeconds: 0)]
+            return [.setCompleted(completedStep, restSeconds: 0), .restFinished(nextStep: nextStep)]
         }
 
         phase = .rest

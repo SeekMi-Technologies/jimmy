@@ -258,6 +258,32 @@ final class WorkoutStateMachineTests: XCTestCase {
         XCTAssertEqual(sm.currentStep?.setIndex, 1)
     }
 
+    func testExerciseChangeEntersFreeReadyWithoutCountdownOrExtraRest() {
+        let sm = WorkoutStateMachine()
+        let blocks = [
+            ExerciseBlock(exerciseName: "Pull-Up", imuLabel: "pull_up", sets: 2, kind: .reps, targetReps: 6, restSeconds: 120),
+            ExerciseBlock(exerciseName: "Push-Up", imuLabel: "push_up", sets: 2, kind: .reps, targetReps: 20, restSeconds: 90)
+        ]
+        _ = sm.startWorkout(blocks: blocks, now: t0)
+        _ = sm.triggerStart(now: t0)
+        // Set 1/2 -> Set 2/2 (same exercise): enters REST countdown
+        _ = sm.completeActiveSet(now: t0.addingTimeInterval(20))
+        XCTAssertEqual(sm.phase, .rest)
+        XCTAssertEqual(sm.snapshot(now: t0.addingTimeInterval(20)).remainingSeconds, 120)
+
+        // End Rest Early -> READY -> Start Set 2/2 -> Complete Set 2/2 (exercise change!)
+        _ = sm.triggerStart(now: t0.addingTimeInterval(30))
+        _ = sm.triggerStart(now: t0.addingTimeInterval(32))
+        let changeEvents = sm.completeActiveSet(now: t0.addingTimeInterval(55))
+        XCTAssertEqual(sm.phase, .ready, "Changing exercise must skip rest countdown and enter READY directly")
+        XCTAssertEqual(sm.currentStep?.exerciseName, "Push-Up")
+        XCTAssertEqual(sm.currentStep?.setIndex, 1)
+        let waitSnap = sm.snapshot(now: t0.addingTimeInterval(100))
+        XCTAssertFalse(waitSnap.isExtraRestActive, "Free exercise transition must not trigger Extra Rest")
+        XCTAssertEqual(waitSnap.extraRestSeconds, 0)
+        XCTAssertEqual(changeEvents.count, 2)
+    }
+
     func testUndoBoundaryAt799sVs801sAndFinalSetUndoFromCompleted() {
         let sm = WorkoutStateMachine()
         let blocks = [

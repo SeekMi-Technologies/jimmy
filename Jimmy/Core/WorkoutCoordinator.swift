@@ -181,7 +181,8 @@ public final class WorkoutCoordinator {
         ]
 
         let existingNames = Set(plans.map(\.name))
-        for t in templates where !existingNames.contains(t.name) {
+        var singleBlocks: [ExerciseBlock] = []
+        for t in templates {
             let match = catalog.allExercises.first(where: { $0.imuLabel == t.fallbackLabel })
                 ?? catalog.search(query: t.query, group: nil).first
             let block = ExerciseBlock(
@@ -194,7 +195,22 @@ public final class WorkoutCoordinator {
                 restSeconds: t.rest,
                 symbolName: match?.symbolName ?? t.fallbackSymbol
             )
-            savePlan(WorkoutPlan(name: t.name, blocks: [block]))
+            singleBlocks.append(block)
+            if !existingNames.contains(t.name) {
+                savePlan(WorkoutPlan(name: t.name, blocks: [block]))
+            }
+        }
+
+        // 5th plan: Full Gym Integration combining all 4 exercises in sequence (free transition between exercises).
+        let integrationName = "Full Gym Integration"
+        if !existingNames.contains(integrationName), singleBlocks.count == 4 {
+            let integrationBlocks = [
+                ExerciseBlock(exerciseName: singleBlocks[0].exerciseName, imuLabel: singleBlocks[0].imuLabel, sets: 2, kind: .timed, targetDuration: 45, restSeconds: 60, symbolName: singleBlocks[0].symbolName),
+                ExerciseBlock(exerciseName: singleBlocks[2].exerciseName, imuLabel: singleBlocks[2].imuLabel, sets: 3, kind: .reps, targetReps: 6, restSeconds: 120, symbolName: singleBlocks[2].symbolName),
+                ExerciseBlock(exerciseName: singleBlocks[1].exerciseName, imuLabel: singleBlocks[1].imuLabel, sets: 3, kind: .reps, targetReps: 20, restSeconds: 90, symbolName: singleBlocks[1].symbolName),
+                ExerciseBlock(exerciseName: singleBlocks[3].exerciseName, imuLabel: singleBlocks[3].imuLabel, sets: 3, kind: .reps, targetReps: 12, restSeconds: 90, symbolName: singleBlocks[3].symbolName)
+            ]
+            savePlan(WorkoutPlan(name: integrationName, blocks: integrationBlocks))
         }
     }
 

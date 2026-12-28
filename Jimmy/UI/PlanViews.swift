@@ -30,7 +30,7 @@ struct PlanListView: View {
                             Button {
                                 coordinator.loadStarterGymTestPlans()
                             } label: {
-                                Label("Load 4 Gym Test Plans", systemImage: "tray.and.arrow.down")
+                                Label("Load 5 Gym Test Plans", systemImage: "tray.and.arrow.down")
                                     .font(.subheadline.weight(.semibold))
                             }
                             .buttonStyle(.bordered)

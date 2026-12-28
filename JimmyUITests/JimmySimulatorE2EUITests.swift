@@ -39,7 +39,8 @@ final class JimmySimulatorE2EUITests: XCTestCase {
         addedPullUp.tap()
         let decrementSets = app.steppers.firstMatch.buttons["Decrement"]
         XCTAssertTrue(decrementSets.waitForExistence(timeout: 3))
-        decrementSets.tap()
+        // Leave Weighted Pull-Up at 2 sets so Set 1->2 tests REST countdown & End Rest Early,
+        // and Set 2->Bodyweight Squat tests free exercise transition (no rest countdown).
         decrementSets.tap()
         app.buttons["Done"].tap()
 
@@ -98,12 +99,19 @@ final class JimmySimulatorE2EUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Rest Countdown"].exists)
         saveScreenshot(app: app, name: "06-rest-countdown")
 
-        // 7. Complete remaining flow: End Rest Early -> READY -> Start Set -> Bodyweight Squat ACTIVE -> Complete Set -> Done
+        // 7. End Rest Early -> READY (Pull-Up Set 2/2) -> Start Set -> Complete Set -> free transition directly to Bodyweight Squat READY (no REST)
         let endRestEarly = app.buttons["End Rest Early"]
         XCTAssertTrue(endRestEarly.waitForExistence(timeout: 3))
         endRestEarly.tap()
         XCTAssertTrue(app.staticTexts["READY"].waitForExistence(timeout: 3))
+        app.buttons["Start Set"].tap()
+        XCTAssertTrue(app.staticTexts["ACTIVE"].waitForExistence(timeout: 3))
+        app.buttons["Complete Set"].tap()
+
+        // Free exercise transition: lands directly in Bodyweight Squat READY without Rest Countdown
+        XCTAssertTrue(app.staticTexts["READY"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.staticTexts["Bodyweight Squat"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.staticTexts["Rest Countdown"].exists)
 
         app.buttons["Start Set"].tap()
         XCTAssertTrue(app.staticTexts["ACTIVE"].waitForExistence(timeout: 3))
