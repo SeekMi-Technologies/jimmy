@@ -45,6 +45,7 @@ public final class WorkoutCoordinator {
     }
 
     private var tickTask: Task<Void, Never>?
+    private var completionTeardownTask: Task<Void, Never>?
     private var lastLiveActivityUpdate: Date = .distantPast
 
     public init() {
@@ -68,12 +69,14 @@ public final class WorkoutCoordinator {
         }
     }
 
-    public func startDemoWorkout() {
+    public func startDemoWorkout(blocks: [ExerciseBlock] = DemoWorkout.stage1Sample) {
+        completionTeardownTask?.cancel()
+        completionTeardownTask = nil
         audioEngine.startKeepAlive()
         motionEngine.start()
         startIMURecordingIfNeeded()
 
-        let events = stateMachine.startWorkout(blocks: DemoWorkout.stage1Sample, now: Date())
+        let events = stateMachine.startWorkout(blocks: blocks, now: Date())
         handleEvents(events)
         refreshSnapshot()
         liveActivity.start(with: makeContentState(), title: "Jimmy Stage 1")
@@ -81,15 +84,21 @@ public final class WorkoutCoordinator {
     }
 
     public func stopWorkout() {
+        completionTeardownTask?.cancel()
+        completionTeardownTask = nil
+        tearDownBackgroundCapture()
+        _ = stateMachine.startWorkout(blocks: [], now: Date())
+        refreshSnapshot()
+        appendLog("Workout stopped")
+    }
+
+    private func tearDownBackgroundCapture() {
         tickTask?.cancel()
         tickTask = nil
         liveActivity.endAll()
         stopIMURecording()
         motionEngine.stop()
         audioEngine.stopKeepAlive()
-        _ = stateMachine.startWorkout(blocks: [], now: Date())
-        refreshSnapshot()
-        appendLog("Workout stopped")
     }
 
     @discardableResult
@@ -258,7 +267,7 @@ public final class WorkoutCoordinator {
         }
     }
 
-    private func handleIncomingIMUSample(_ sample: IMUSample) {
+    func handleIncomingIMUSample(_ sample: IMUSample) {
         latestSample = sample
         if isRecordingIMU {
             imuRecorder.append(sample)
@@ -313,6 +322,8 @@ public final class WorkoutCoordinator {
                     appendLog("Entered rest: \(rest)s (3s shake to undo)")
                 }
             case .completionUndone(let step):
+                completionTeardownTask?.cancel()
+                completionTeardownTask = nil
                 audioEngine.playChime(.undo)
                 appendLog("Restored active set: \(step.exerciseName)")
             case .restWarning15s:
@@ -332,7 +343,13 @@ public final class WorkoutCoordinator {
                 audioEngine.playChime(.confirm)
             case .workoutCompleted:
                 audioEngine.speakCue("训练完成")
-                stopIMURecording()
+                completionTeardownTask?.cancel()
+                completionTeardownTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(WorkoutStateMachine.undoWindowDuration + 0.2))
+                    guard let self, !Task.isCancelled, self.stateMachine.phase == .completed else { return }
+                    self.tearDownBackgroundCapture()
+                    self.appendLog("Workout completed: background capture & audio keep-alive stopped")
+                }
             }
         }
     }
