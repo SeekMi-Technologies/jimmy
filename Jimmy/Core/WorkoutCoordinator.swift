@@ -136,8 +136,14 @@ public final class WorkoutCoordinator {
 
     public func stopCalibrationStreaming() {
         onCalibrationSample = nil
-        if stateMachine.phase == .idle || stateMachine.phase == .completed {
+        if stateMachine.phase == .idle {
             motionEngine.stop()
+            audioEngine.stop()
+        } else if stateMachine.phase == .completed {
+            motionEngine.stop()
+            if completionTeardownTask == nil {
+                audioEngine.stop()
+            }
         }
     }
 
