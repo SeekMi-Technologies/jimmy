@@ -114,7 +114,8 @@ public final class HeadphoneMotionEngine: NSObject {
         mockTask = Task { @MainActor [weak self] in
             guard let self else { return }
             let dt = 1.0 / 60.0
-            let frames = Self.buildMockFrames(for: script, startTs: self.mockTs + 1.0, dt: dt)
+            let startTs = max(self.mockTs + 1.0, ProcessInfo.processInfo.systemUptime)
+            let frames = Self.buildMockFrames(for: script, startTs: startTs, dt: dt)
             for frame in frames {
                 if Task.isCancelled { break }
                 self.mockTs = frame.ts
