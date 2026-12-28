@@ -105,6 +105,10 @@ public final class HeadphoneMotionEngine: NSObject {
 
     /// Generates a synthetic 60Hz IMU burst for Simulator E2E verification.
     public func runMockScript(_ script: MockGestureScript) {
+        guard !motionManager.isDeviceMotionActive else {
+            onLog?("Ignored mock script (\(script.rawValue)) while real AirPods IMU is streaming")
+            return
+        }
         mockTask?.cancel()
         onLog?("Mock IMU script: \(script.rawValue)")
         mockTask = Task { @MainActor [weak self] in

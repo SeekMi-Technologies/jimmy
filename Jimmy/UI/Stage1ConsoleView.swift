@@ -192,6 +192,7 @@ struct Stage1ConsoleView: View {
                         }
                         .buttonStyle(.bordered)
                         .font(.caption)
+                        .disabled(coordinator.motionEngine.isStreaming)
                     }
                 }
             }
