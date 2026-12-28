@@ -158,6 +158,45 @@ public final class WorkoutCoordinator {
         }
     }
 
+    /// Creates 4 focused single-exercise plans tailored for gym testing and IMU data collection.
+    public func loadStarterGymTestPlans() {
+        struct StarterTemplate {
+            let name: String
+            let query: String
+            let sets: Int
+            let kind: ExerciseKind
+            let duration: Int
+            let reps: Int
+            let rest: Int
+            let fallbackName: String
+            let fallbackLabel: String
+            let fallbackSymbol: String
+        }
+
+        let templates: [StarterTemplate] = [
+            StarterTemplate(name: "Jump Rope (Single)", query: "jump rope (single", sets: 4, kind: .timed, duration: 45, reps: 0, rest: 60, fallbackName: "Jump Rope (Single-Under)", fallbackLabel: "jump_rope_single", fallbackSymbol: "figure.jumprope"),
+            StarterTemplate(name: "Push-Up 20x4", query: "push-up", sets: 4, kind: .reps, duration: 0, reps: 20, rest: 90, fallbackName: "Push-Up", fallbackLabel: "push_up", fallbackSymbol: "figure.strengthtraining.functional"),
+            StarterTemplate(name: "Pull-Up 6x4", query: "pull-up", sets: 4, kind: .reps, duration: 0, reps: 6, rest: 120, fallbackName: "Pull-Up", fallbackLabel: "pull_up", fallbackSymbol: "figure.strengthtraining.traditional"),
+            StarterTemplate(name: "Squat 12x4", query: "bodyweight squat", sets: 4, kind: .reps, duration: 0, reps: 12, rest: 90, fallbackName: "Bodyweight Squat", fallbackLabel: "squat", fallbackSymbol: "figure.strengthtraining.traditional")
+        ]
+
+        let existingNames = Set(plans.map(\.name))
+        for t in templates where !existingNames.contains(t.name) {
+            let match = catalog.search(query: t.query, group: nil).first
+            let block = ExerciseBlock(
+                exerciseName: match?.name ?? t.fallbackName,
+                imuLabel: match?.imuLabel ?? t.fallbackLabel,
+                sets: t.sets,
+                kind: t.kind,
+                targetDuration: t.duration,
+                targetReps: t.reps,
+                restSeconds: t.rest,
+                symbolName: match?.symbolName ?? t.fallbackSymbol
+            )
+            savePlan(WorkoutPlan(name: t.name, blocks: [block]))
+        }
+    }
+
     public func deletePlan(id: UUID) {
         do {
             try planStore.delete(id: id)
@@ -294,6 +333,16 @@ public final class WorkoutCoordinator {
         handleEvents(events)
         refreshSnapshot(forceLiveActivity: true)
         return "Added \(seconds) seconds of rest"
+    }
+
+    @discardableResult
+    public func handleSkipSet(source: String = "UI") -> String {
+        let events = stateMachine.skipCurrentSet(now: Date())
+        guard !events.isEmpty else { return "No set to skip." }
+        handleEvents(events)
+        refreshSnapshot(forceLiveActivity: true)
+        appendLog("[\(source)] Skipped set")
+        return "Skipped set"
     }
 
     @discardableResult
@@ -502,7 +551,7 @@ public final class WorkoutCoordinator {
                 handleUndoCompletion(source: "ShakeUndo")
             } else if snap.phase == .ready {
                 audioEngine.playChime(.confirm)
-                _ = handleSkipExercise(source: "ShakeSkip")
+                _ = handleSkipSet(source: "ShakeSkipSet")
             }
         }
     }
@@ -632,8 +681,10 @@ public final class WorkoutCoordinator {
             timerStart = now
             timerEnd = now.addingTimeInterval(TimeInterval(snapshot.remainingSeconds))
         } else if snapshot.phase == .ready && snapshot.isExtraRestActive {
-            timerStart = now.addingTimeInterval(-TimeInterval(snapshot.extraRestSeconds))
-            timerEnd = nil
+            let extraStart = now.addingTimeInterval(-TimeInterval(snapshot.extraRestSeconds))
+            timerStart = extraStart
+            // Bounded 1-hour closed range so ActivityKit renders a smooth 60fps count-up timer on both Dynamic Island & Lock Screen.
+            timerEnd = extraStart.addingTimeInterval(3600)
         } else {
             timerStart = nil
             timerEnd = nil

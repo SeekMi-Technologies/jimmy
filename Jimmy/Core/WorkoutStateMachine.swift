@@ -88,7 +88,7 @@ public final class WorkoutStateMachine: @unchecked Sendable {
     public func triggerStart(now: Date = Date()) -> [StateMachineEvent] {
         guard let step = currentStep else { return [] }
         switch phase {
-        case .ready, .rest:
+        case .ready:
             clearUndo()
             phase = .active
             phaseStartedAt = now
@@ -97,6 +97,16 @@ public final class WorkoutStateMachine: @unchecked Sendable {
             isExtraRestActive = false
             responseWindowEnd = .distantPast
             return [.setStarted(step)]
+        case .rest:
+            // Ending rest early enters READY first so the user gets the pre-set voice cue & prompt.
+            clearUndo()
+            phase = .ready
+            phaseStartedAt = now
+            restDurationSeconds = 0
+            hasEmitted15sWarning = false
+            isExtraRestActive = false
+            responseWindowEnd = now.addingTimeInterval(Self.responseWindowDuration)
+            return [.restFinished(nextStep: step)]
         default:
             return []
         }
@@ -155,6 +165,34 @@ public final class WorkoutStateMachine: @unchecked Sendable {
         isExtraRestActive = false
         clearUndo()
         return [.completionUndone(steps[prevIndex])]
+    }
+
+    /// Skips only the current set (advancing by 1 step) rather than the entire exercise block.
+    @discardableResult
+    public func skipCurrentSet(now: Date = Date()) -> [StateMachineEvent] {
+        guard phase == .ready || phase == .rest || phase == .active,
+              let current = currentStep else {
+            return []
+        }
+
+        clearUndo()
+        let skippedLabel = "\(current.exerciseName) \(current.setBadge)"
+        let nextIndex = stepIndex + 1
+        if nextIndex < steps.count {
+            stepIndex = nextIndex
+            phase = .ready
+            phaseStartedAt = now
+            restDurationSeconds = 0
+            hasEmitted15sWarning = false
+            isExtraRestActive = false
+            responseWindowEnd = now.addingTimeInterval(Self.responseWindowDuration)
+            return [.exerciseSkipped(skippedName: skippedLabel, nextStep: steps[nextIndex])]
+        } else {
+            phase = .completed
+            phaseStartedAt = now
+            isExtraRestActive = false
+            return [.exerciseSkipped(skippedName: skippedLabel, nextStep: nil), .workoutCompleted]
+        }
     }
 
     @discardableResult

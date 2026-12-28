@@ -18,13 +18,23 @@ struct PlanListView: View {
                     } description: {
                         Text("Create a plan from the exercise library to start hands-free AirPods training.")
                     } actions: {
-                        Button {
-                            isCreatingNewPlan = true
-                        } label: {
-                            Label("New Plan", systemImage: "plus")
-                                .font(.headline)
+                        VStack(spacing: 10) {
+                            Button {
+                                isCreatingNewPlan = true
+                            } label: {
+                                Label("New Plan", systemImage: "plus")
+                                    .font(.headline)
+                            }
+                            .buttonStyle(.borderedProminent)
+
+                            Button {
+                                coordinator.loadStarterGymTestPlans()
+                            } label: {
+                                Label("Load 4 Gym Test Plans", systemImage: "tray.and.arrow.down")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .buttonStyle(.bordered)
                         }
-                        .buttonStyle(.borderedProminent)
                     }
                 } else {
                     List {
@@ -62,12 +72,21 @@ struct PlanListView: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        isCreatingNewPlan = true
-                    } label: {
-                        Image(systemName: "plus")
+                    HStack(spacing: 12) {
+                        Button {
+                            coordinator.loadStarterGymTestPlans()
+                        } label: {
+                            Image(systemName: "tray.and.arrow.down")
+                        }
+                        .accessibilityLabel("Load Starter Plans")
+
+                        Button {
+                            isCreatingNewPlan = true
+                        } label: {
+                            Image(systemName: "plus")
+                        }
+                        .accessibilityLabel("New Plan")
                     }
-                    .accessibilityLabel("New Plan")
                 }
             }
             .sheet(isPresented: $isCreatingNewPlan) {

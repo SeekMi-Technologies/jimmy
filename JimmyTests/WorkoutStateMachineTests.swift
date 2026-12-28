@@ -223,6 +223,41 @@ final class WorkoutStateMachineTests: XCTestCase {
         XCTAssertEqual(afterRest.extraRestSeconds, 7)
     }
 
+    func testEndRestEarlyEntersReadyWithPreSetPromptAndSkipSetAdvancesOnlyOneSet() {
+        let sm = WorkoutStateMachine()
+        let blocks = [
+            ExerciseBlock(exerciseName: "Pull-Up", imuLabel: "pull_up", sets: 3, kind: .reps, targetReps: 6, restSeconds: 60),
+            ExerciseBlock(exerciseName: "Squat", imuLabel: "squat", sets: 2, kind: .reps, targetReps: 12, restSeconds: 60)
+        ]
+        _ = sm.startWorkout(blocks: blocks, now: t0)
+        _ = sm.triggerStart(now: t0)
+        _ = sm.completeActiveSet(now: t0.addingTimeInterval(20))
+        XCTAssertEqual(sm.phase, .rest)
+        XCTAssertEqual(sm.currentStep?.setIndex, 2)
+
+        // Ending rest early must enter READY (emitting .restFinished) rather than jumping straight to ACTIVE
+        let earlyEvents = sm.triggerStart(now: t0.addingTimeInterval(35))
+        XCTAssertEqual(sm.phase, .ready)
+        XCTAssertFalse(sm.snapshot(now: t0.addingTimeInterval(35)).isExtraRestActive)
+        if case .restFinished(let step) = earlyEvents.first {
+            XCTAssertEqual(step.setIndex, 2)
+        } else {
+            XCTFail("Expected .restFinished pre-set prompt when ending rest early")
+        }
+
+        // Skip Set advances only 1 set (Pull-Up 2/3 -> Pull-Up 3/3), NOT jumping to Squat
+        _ = sm.skipCurrentSet(now: t0.addingTimeInterval(40))
+        XCTAssertEqual(sm.phase, .ready)
+        XCTAssertEqual(sm.currentStep?.exerciseName, "Pull-Up")
+        XCTAssertEqual(sm.currentStep?.setIndex, 3)
+
+        // Skipping Pull-Up 3/3 advances to Squat 1/2
+        _ = sm.skipCurrentSet(now: t0.addingTimeInterval(45))
+        XCTAssertEqual(sm.phase, .ready)
+        XCTAssertEqual(sm.currentStep?.exerciseName, "Squat")
+        XCTAssertEqual(sm.currentStep?.setIndex, 1)
+    }
+
     func testUndoBoundaryAt799sVs801sAndFinalSetUndoFromCompleted() {
         let sm = WorkoutStateMachine()
         let blocks = [
@@ -247,8 +282,11 @@ final class WorkoutStateMachineTests: XCTestCase {
         XCTAssertTrue(sm.undoRecentCompletion(now: done1Again.addingTimeInterval(8.01)).isEmpty)
         XCTAssertEqual(sm.phase, .rest)
 
-        // Advance to final set -> complete -> undo within 8s restores final active set from .completed
+        // Advance to final set (End Rest Early -> Ready -> Start Set -> Active) -> complete -> undo within 8s
+        _ = sm.triggerStart(now: t0.addingTimeInterval(99))
+        XCTAssertEqual(sm.phase, .ready)
         _ = sm.triggerStart(now: t0.addingTimeInterval(100))
+        XCTAssertEqual(sm.phase, .active)
         let doneFinal = t0.addingTimeInterval(120)
         let finalEvents = sm.completeActiveSet(now: doneFinal)
         XCTAssertEqual(sm.phase, .completed)

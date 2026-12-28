@@ -183,13 +183,10 @@ private struct LiveTimerText: View {
     let state: JimmyActivityAttributes.ContentState
 
     var body: some View {
-        if let start = state.timerStartDate, let end = state.timerEndDate, end > start {
+        if state.phase == .ready, let start = state.timerStartDate, let end = state.timerEndDate, end > start {
+            Text("+\(Text(timerInterval: start...end, countsDown: false))")
+        } else if let start = state.timerStartDate, let end = state.timerEndDate, end > start {
             Text(timerInterval: start...end, countsDown: true)
-        } else if state.phase == .ready, let start = state.timerStartDate {
-            HStack(spacing: 1) {
-                Text("+")
-                Text(start, style: .timer)
-            }
         } else {
             Text(state.timerDisplay)
         }

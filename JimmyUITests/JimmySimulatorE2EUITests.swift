@@ -98,12 +98,15 @@ final class JimmySimulatorE2EUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Rest Countdown"].exists)
         saveScreenshot(app: app, name: "06-rest-countdown")
 
-        // 7. Complete remaining flow: Start Next Set Early -> Bodyweight Squat ACTIVE -> Complete Set -> Done
-        let startEarly = app.buttons["Start Next Set Early"]
-        XCTAssertTrue(startEarly.waitForExistence(timeout: 3))
-        startEarly.tap()
+        // 7. Complete remaining flow: End Rest Early -> READY -> Start Set -> Bodyweight Squat ACTIVE -> Complete Set -> Done
+        let endRestEarly = app.buttons["End Rest Early"]
+        XCTAssertTrue(endRestEarly.waitForExistence(timeout: 3))
+        endRestEarly.tap()
+        XCTAssertTrue(app.staticTexts["READY"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.staticTexts["Bodyweight Squat"].waitForExistence(timeout: 3))
-        XCTAssertTrue(app.staticTexts["ACTIVE"].exists)
+
+        app.buttons["Start Set"].tap()
+        XCTAssertTrue(app.staticTexts["ACTIVE"].waitForExistence(timeout: 3))
 
         app.buttons["Complete Set"].tap()
         XCTAssertTrue(app.staticTexts["Workout Complete"].waitForExistence(timeout: 3))

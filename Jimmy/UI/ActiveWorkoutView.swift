@@ -264,9 +264,9 @@ struct ActiveWorkoutView: View {
 
                     if snap.phase == .ready || snap.phase == .active || snap.phase == .rest {
                         Button {
-                            _ = coordinator.handleSkipExercise(source: "UI")
+                            _ = coordinator.handleSkipSet(source: "UI")
                         } label: {
-                            Label("Skip", systemImage: "forward.end")
+                            Label("Skip Set", systemImage: "forward.end")
                                 .font(.subheadline.bold())
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 10)
@@ -282,7 +282,7 @@ struct ActiveWorkoutView: View {
         switch snap.phase {
         case .ready: return "Start Set"
         case .active: return "Complete Set"
-        case .rest: return "Start Next Set Early"
+        case .rest: return "End Rest Early"
         case .paused: return "Resume"
         case .completed: return "Done"
         case .idle: return "Start"
