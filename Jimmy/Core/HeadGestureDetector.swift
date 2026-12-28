@@ -15,6 +15,7 @@ public struct IMUSample: Codable, Sendable, Equatable {
     public let ay: Double
     public let az: Double
     public let label: String
+    public let setIndex: Int
 
     public init(
         ts: Double,
@@ -30,7 +31,8 @@ public struct IMUSample: Codable, Sendable, Equatable {
         ax: Double,
         ay: Double,
         az: Double,
-        label: String
+        label: String,
+        setIndex: Int = 0
     ) {
         self.ts = ts
         self.pitch = pitch
@@ -46,35 +48,42 @@ public struct IMUSample: Codable, Sendable, Equatable {
         self.ay = ay
         self.az = az
         self.label = label
+        self.setIndex = setIndex
     }
 
     public var csvRow: String {
         String(
-            format: "%.4f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%@",
-            ts, pitch, roll, yaw, rx, ry, rz, gx, gy, gz, ax, ay, az, label
+            format: "%.4f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%@,%d",
+            ts, pitch, roll, yaw, rx, ry, rz, gx, gy, gz, ax, ay, az, label, setIndex
         )
     }
 
-    public static let csvHeader = "ts,pitch,roll,yaw,rx,ry,rz,gx,gy,gz,ax,ay,az,label"
+    public static let csvHeader = "ts,pitch,roll,yaw,rx,ry,rz,gx,gy,gz,ax,ay,az,label,set_index"
 }
 
 public enum HeadGestureEvent: Equatable, Sendable {
-    case singleNod
-    case doubleNod
+    case nod
     case shake
 }
 
 public struct HeadGestureConfig: Sendable, Equatable {
-    /// Minimum pitch angular velocity (rad/s) to consider a crisp nod pulse (calibrated on AirPods 4 @ 50Hz).
+    /// Minimum pitch angular velocity (rad/s) for a deliberate downward nod (calibrated on AirPods 4 @ 50Hz).
     public var nodPeakThreshold: Double = 1.35
     /// Maximum cross-axis yaw/roll velocity (rad/s) during a gentle nod pulse.
     public var nodMaxCrossAxis: Double = 1.2
     /// Biphasic reversal window for a single nod (down then up) in seconds.
     public var nodReversalWindow: Double = 0.45
-    /// Time window between two nod pulses to qualify as a deliberate double-nod.
-    public var doubleNodMinGap: Double = 0.18
-    public var doubleNodMaxGap: Double = 1.00
-    /// Minimum yaw (`rz`) angular velocity (rad/s) to consider a crisp left-right shake pulse.
+    /// Minimum gap between distinct nod pulses to avoid double-counting one nod.
+    public var nodMinPulseGap: Double = 0.18
+    /// Brief settle period after a nod's return swing before enforcing multi-axis stillness.
+    public var isolatedNodSettleSeconds: Double = 0.16
+    /// Quiet period after an isolated nod to confirm it is not rhythmic music-vibe head bobbing (rejects >=90 BPM).
+    public var isolatedNodConfirmSilence: Double = 0.58
+    /// Maximum angular velocity (rad/s) on any axis allowed during isolated-nod confirmation stillness.
+    public var isolatedNodStillnessMaxRate: Double = 1.8
+    /// Lookback window in which a prior nod pulse marks continuous rhythmic head-bobbing.
+    public var vibeLookbackSeconds: Double = 3.0
+    /// Minimum yaw (`rz`) angular velocity (rad/s) for a crisp left-right shake pulse (AirPods 4).
     public var shakePeakThreshold: Double = 2.2
     /// Maximum cross-axis pitch (`rx`) velocity (rad/s) during a gentle shake pulse.
     public var shakeMaxCrossAxis: Double = 1.6
@@ -82,21 +91,14 @@ public struct HeadGestureConfig: Sendable, Equatable {
     public var shakeReversalWindow: Double = 0.55
     /// Cooldown after emitting a gesture to prevent duplicate fires.
     public var cooldownSeconds: Double = 0.65
-    /// Confirmation silence after a 2nd nod pulse to verify it is a deliberate double-nod rather than continuous rhythmic head-bobbing.
-    public var doubleNodConfirmSilence: Double = 0.55
-    /// Brief settle period after the 2nd nod's return swing before enforcing multi-axis stillness.
-    public var doubleNodSettleSeconds: Double = 0.18
-    /// Maximum angular velocity (rad/s) on any axis allowed during double-nod confirmation stillness.
-    public var doubleNodStillnessMaxRate: Double = 1.8
-    /// If >= this many nod-like pulses occur in the lookback window, treat as music-vibe head bobbing and suppress.
-    public var vibeLookbackSeconds: Double = 3.0
-    public var vibePulseSuppressThreshold: Int = 3
 
     public init() {}
 }
 
-/// Detects crisp AirPods head gestures while rejecting rhythmic music-vibe head bobbing.
-/// Single nod/shake is gated by `isResponseWindowOpen` or `isUndoWindowOpen`.
+/// Detects two simple, universal AirPods head gestures:
+/// - `.nod` (Yes / Advance): isolated directional single nod (DOWN -> UP + brief stillness),
+///   automatically rejecting rhythmic music-vibe head bobbing.
+/// - `.shake` (No / Undo / Skip): crisp left-right yaw (`rz`) reversal.
 public final class HeadGestureDetector: @unchecked Sendable {
     public var config: HeadGestureConfig
 
@@ -106,7 +108,7 @@ public final class HeadGestureDetector: @unchecked Sendable {
     private var shakePhaseStartTs: Double = -10
 
     private var recentNodPulseTimestamps: [Double] = []
-    private var pendingDoubleNodTs: Double?
+    private var pendingNodTs: Double?
     private var lastEmittedTs: Double = -10
     private var lastShakeEmittedTs: Double = -10
 
@@ -120,106 +122,84 @@ public final class HeadGestureDetector: @unchecked Sendable {
         shakePhaseSign = 0
         shakePhaseStartTs = -10
         recentNodPulseTimestamps.removeAll()
-        pendingDoubleNodTs = nil
+        pendingNodTs = nil
         lastEmittedTs = -10
         lastShakeEmittedTs = -10
     }
 
     public func process(
         sample: IMUSample,
-        isResponseWindowOpen: Bool,
-        isActiveSet: Bool,
-        isUndoWindowOpen: Bool
+        allowNod: Bool,
+        allowShake: Bool
     ) -> HeadGestureEvent? {
         let ts = sample.ts
         recentNodPulseTimestamps.removeAll { ts - $0 > config.vibeLookbackSeconds }
 
-        if !isActiveSet {
-            pendingDoubleNodTs = nil
+        if !allowNod {
+            pendingNodTs = nil
         }
 
-        // 1. Detect shake (left-right yaw reversal) when in response window or 3s undo window.
-        if (isResponseWindowOpen || isUndoWindowOpen) && (ts - lastShakeEmittedTs >= config.cooldownSeconds) {
+        // 1. Left-right shake (rz axis on AirPods 4).
+        if allowShake && (ts - lastShakeEmittedTs >= config.cooldownSeconds) {
             if let shakeEvent = detectShake(sample: sample) {
                 lastShakeEmittedTs = ts
                 lastEmittedTs = ts
                 nodPhaseSign = 0
-                pendingDoubleNodTs = nil
+                pendingNodTs = nil
                 return shakeEvent
             }
         } else {
             shakePhaseSign = 0
         }
 
-        // 2. Detect nod pulse (biphasic pitch velocity reversal).
+        // 2. Directional nod pulse (DOWN rx <= -threshold -> UP rx >= threshold * 0.72).
         if detectNodPulse(sample: sample) {
-            // Prevent counting a single nod twice within 180ms.
-            if let lastPulse = recentNodPulseTimestamps.last, (ts - lastPulse) < config.doubleNodMinGap {
+            if let lastPulse = recentNodPulseTimestamps.last, (ts - lastPulse) < config.nodMinPulseGap {
                 return nil
             }
 
             let priorPulses = recentNodPulseTimestamps
             recentNodPulseTimestamps.append(ts)
 
-            // A 3rd pulse while a double-nod is pending indicates continuous music-vibe bobbing -> cancel.
-            if pendingDoubleNodTs != nil {
-                pendingDoubleNodTs = nil
+            // Any 2nd pulse while a nod is pending means continuous bobbing -> cancel.
+            if pendingNodTs != nil {
+                pendingNodTs = nil
                 return nil
             }
 
-            // Reject continuous rhythmic head-bobbing (music vibe): 3+ pulses in 3s window.
-            if priorPulses.count >= config.vibePulseSuppressThreshold {
+            // If a nod pulse already occurred within the lookback window, treat as rhythmic head-bobbing.
+            guard priorPulses.isEmpty else {
                 return nil
             }
 
-            guard ts - lastEmittedTs >= config.cooldownSeconds else {
+            guard allowNod, ts - lastEmittedTs >= config.cooldownSeconds else {
                 return nil
             }
 
-            // 3. In active set: arm a pending double-nod and confirm after brief stillness so music vibe cannot trigger on bob #2.
-            if isActiveSet {
-                if let prev = priorPulses.last {
-                    let gap = ts - prev
-                    if gap >= config.doubleNodMinGap && gap <= config.doubleNodMaxGap && priorPulses.count == 1 {
-                        pendingDoubleNodTs = ts
-                    }
-                }
-                return nil
-            }
-
-            // 4. Outside active set: single nod is ONLY valid inside an explicit response window.
-            if isResponseWindowOpen {
-                lastEmittedTs = ts
-                recentNodPulseTimestamps.removeAll()
-                return .singleNod
-            }
-
+            pendingNodTs = ts
             return nil
         }
 
-        // Confirm pending double-nod once head settles still without a 3rd pulse or continued swaying.
-        if isActiveSet, let armedTs = pendingDoubleNodTs {
+        // 3. Confirm pending isolated single-nod once head settles still without continued swaying.
+        if allowNod, let armedTs = pendingNodTs {
             let elapsed = ts - armedTs
             let peakMotion = max(abs(sample.rx), max(abs(sample.ry), abs(sample.rz)))
-            if elapsed >= config.doubleNodSettleSeconds &&
-                (nodPhaseSign != 0 || peakMotion > config.doubleNodStillnessMaxRate) {
-                pendingDoubleNodTs = nil
+            if elapsed >= config.isolatedNodSettleSeconds &&
+                (nodPhaseSign != 0 || peakMotion > config.isolatedNodStillnessMaxRate) {
+                pendingNodTs = nil
                 return nil
             }
-            if elapsed >= config.doubleNodConfirmSilence {
-                pendingDoubleNodTs = nil
+            if elapsed >= config.isolatedNodConfirmSilence {
+                pendingNodTs = nil
                 lastEmittedTs = ts
                 recentNodPulseTimestamps.removeAll()
-                return .doubleNod
+                return .nod
             }
         }
 
         return nil
     }
 
-    /// Detects one complete directional nod cycle: pitch DOWN (`rx <= -nodPeakThreshold`)
-    /// followed by return UP (`rx >= nodPeakThreshold * 0.72`). Directional detection ensures
-    /// a deliberate double-nod (DOWN1 -> UP1 -> DOWN2 -> UP2) counts as 2 pulses rather than 3.
     private func detectNodPulse(sample: IMUSample) -> Bool {
         let ts = sample.ts
         let rx = sample.rx

@@ -88,7 +88,7 @@ public final class AudioKeepAliveEngine: NSObject {
     }
 
     /// Speaks a short cue (<= 6 words) with temporary `.duckOthers`, then releases ducking.
-    public func speakCue(_ text: String, language: String = "zh-CN") {
+    public func speakCue(_ text: String, language: String = "en-US") {
         duckReleaseTask?.cancel()
         do {
             try configureBaseAudioSession(duckOthers: true)

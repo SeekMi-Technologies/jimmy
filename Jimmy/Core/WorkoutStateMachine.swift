@@ -26,6 +26,7 @@ public struct WorkoutStateSnapshot: Equatable, Sendable {
     public let canUndoCompletion: Bool
     public let pauseReason: PauseReason?
     public let activeIMULabel: String
+    public let activeSetIndex: Int
 }
 
 public final class WorkoutStateMachine: @unchecked Sendable {
@@ -314,6 +315,8 @@ public final class WorkoutStateMachine: @unchecked Sendable {
             label = "idle"
         }
 
+        let activeSetIndex: Int = (phase == .active) ? (currentStep?.setIndex ?? 0) : 0
+
         return WorkoutStateSnapshot(
             phase: phase,
             currentStep: currentStep,
@@ -325,7 +328,8 @@ public final class WorkoutStateMachine: @unchecked Sendable {
             isInResponseWindow: now <= responseWindowEnd,
             canUndoCompletion: now <= undoDeadline,
             pauseReason: pauseReason,
-            activeIMULabel: label
+            activeIMULabel: label,
+            activeSetIndex: activeSetIndex
         )
     }
 
