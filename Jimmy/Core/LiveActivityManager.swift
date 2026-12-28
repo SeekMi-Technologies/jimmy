@@ -4,11 +4,16 @@
 import Foundation
 import UIKit
 
+public enum WorkoutStartSource: Sendable {
+    case app
+    case liveActivityIntent
+}
+
 @MainActor
 public protocol LiveActivityClient: AnyObject {
     var onLog: ((String) -> Void)? { get set }
     var isActive: Bool { get }
-    func start(with state: JimmyActivityAttributes.ContentState, title: String)
+    func start(with state: JimmyActivityAttributes.ContentState, title: String, source: WorkoutStartSource)
     func update(with state: JimmyActivityAttributes.ContentState)
     func reconcile(with state: JimmyActivityAttributes.ContentState)
     func flush() async
@@ -35,7 +40,9 @@ public final class LiveActivityManager: LiveActivityClient {
 
     public init() {}
 
-    public func start(with state: JimmyActivityAttributes.ContentState, title: String) {
+    public func start(
+        with state: JimmyActivityAttributes.ContentState, title: String, source: WorkoutStartSource = .app
+    ) {
         // Capture older sessions before requesting this one. A deferred enumeration
         // here can otherwise close a workout that started while end() was suspended.
         let previous = card
@@ -46,7 +53,10 @@ public final class LiveActivityManager: LiveActivityClient {
         }
         self.title = title
         dismissed = false
-        update(with: state)
+        latest = state
+        pending = state
+        // The intent's background permission applies only during this synchronous start.
+        request(state, source: source)
     }
 
     public func reconcile(with state: JimmyActivityAttributes.ContentState) {
@@ -123,9 +133,9 @@ public final class LiveActivityManager: LiveActivityClient {
         }
     }
 
-    private func request(_ state: State) {
+    private func request(_ state: State, source: WorkoutStartSource = .app) {
         guard state.phase.primaryAction != nil, retry == nil else { return }
-        guard UIApplication.shared.applicationState == .active else {
+        guard source == .liveActivityIntent || UIApplication.shared.applicationState == .active else {
             log("waiting for foreground", state)
             return
         }

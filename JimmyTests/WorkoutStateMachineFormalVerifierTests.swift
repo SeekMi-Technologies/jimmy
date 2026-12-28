@@ -8,7 +8,7 @@ import XCTest
 private final class SpyLiveActivityClient: LiveActivityClient {
     var onLog: ((String) -> Void)?
     private(set) var isActive: Bool = false
-    private(set) var startCalls: [(title: String, state: JimmyActivityAttributes.ContentState)] = []
+    private(set) var startCalls: [(title: String, state: JimmyActivityAttributes.ContentState, source: WorkoutStartSource)] = []
     private(set) var updateCalls: [JimmyActivityAttributes.ContentState] = []
     private(set) var endAllCallCount: Int = 0
 
@@ -16,9 +16,9 @@ private final class SpyLiveActivityClient: LiveActivityClient {
         updateCalls.last ?? startCalls.last?.state
     }
 
-    func start(with state: JimmyActivityAttributes.ContentState, title: String) {
+    func start(with state: JimmyActivityAttributes.ContentState, title: String, source: WorkoutStartSource) {
         isActive = true
-        startCalls.append((title, state))
+        startCalls.append((title, state, source))
     }
 
     func update(with state: JimmyActivityAttributes.ContentState) {
@@ -394,7 +394,12 @@ final class WorkoutStateMachineFormalVerifierTests: XCTestCase {
             try? FileManager.default.removeItem(at: directory)
         }
         let plan = WorkoutPlan.homeTest
+        coordinator.savePlan(plan)
+        _ = try await AdvanceWorkoutIntent().perform()
+        XCTAssertEqual(spy.startCalls.last?.source, .liveActivityIntent)
+        coordinator.stopWorkout(saveHistory: false)
         coordinator.startWorkout(plan: plan)
+        XCTAssertEqual(spy.startCalls.last?.source, .app)
         let first = coordinator.version
         let start = WorkoutCardIntent(.start, version: first)
         _ = try await start.perform()

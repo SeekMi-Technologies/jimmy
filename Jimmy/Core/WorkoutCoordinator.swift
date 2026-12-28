@@ -247,7 +247,7 @@ public final class WorkoutCoordinator {
         }
         JimmyCommandRouter.onAdvance = { [weak self] in
             guard let self else { return "Jimmy is not ready." }
-            return self.handlePrimaryAdvance(source: "Siri")
+            return self.handlePrimaryAdvance(source: "Siri", startSource: .liveActivityIntent)
         }
         JimmyCommandRouter.onAddRestSeconds = { [weak self] seconds in
             guard let self else { return "Jimmy is not ready." }
@@ -259,11 +259,11 @@ public final class WorkoutCoordinator {
         }
     }
 
-    public func startWorkout(plan: WorkoutPlan) {
-        startWorkout(name: plan.name.isEmpty ? "Workout" : plan.name, blocks: plan.blocks)
+    public func startWorkout(plan: WorkoutPlan, source: WorkoutStartSource = .app) {
+        startWorkout(name: plan.name.isEmpty ? "Workout" : plan.name, blocks: plan.blocks, source: source)
     }
 
-    public func startWorkout(name: String, blocks: [ExerciseBlock]) {
+    public func startWorkout(name: String, blocks: [ExerciseBlock], source: WorkoutStartSource = .app) {
         guard !blocks.isEmpty else { return }
         completionTeardownTask?.cancel()
         completionTeardownTask = nil
@@ -286,7 +286,7 @@ public final class WorkoutCoordinator {
 
         let now = Date()
         let events = stateMachine.startWorkout(blocks: blocks, now: now)
-        publish(events, now: now, starting: true)
+        publish(events, now: now, startSource: source)
     }
 
     public func stopWorkout(saveHistory: Bool = true) {
@@ -316,12 +316,12 @@ public final class WorkoutCoordinator {
     }
 
     @discardableResult
-    public func handlePrimaryAdvance(source: String = "UI") -> String {
+    public func handlePrimaryAdvance(source: String = "UI", startSource: WorkoutStartSource = .app) -> String {
         if let action = snapshot.phase.primaryAction {
             return perform(action, expectedVersion: version, source: source)
         }
         guard let plan = plans.first, !plan.blocks.isEmpty else { return "Create a workout plan first." }
-        startWorkout(plan: plan)
+        startWorkout(plan: plan, source: startSource)
         return "Started \(plan.name)"
     }
 
@@ -560,13 +560,13 @@ public final class WorkoutCoordinator {
         }
     }
 
-    private func publish(_ events: [StateMachineEvent], now: Date, starting: Bool = false) {
+    private func publish(_ events: [StateMachineEvent], now: Date, startSource: WorkoutStartSource? = nil) {
         snapshot = stateMachine.snapshot(now: now)
         version = UUID()
         inputBoundary = ProcessInfo.processInfo.systemUptime
         gestureDetector.clearPendingGesture(at: latestSample)
-        if starting {
-            liveActivity.start(with: presentation, title: activePlanName)
+        if let startSource {
+            liveActivity.start(with: presentation, title: activePlanName, source: startSource)
         } else {
             liveActivity.update(with: presentation)
         }
