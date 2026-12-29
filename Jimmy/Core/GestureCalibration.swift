@@ -100,9 +100,10 @@ enum TapCalibration {
         let impacts = TapImpact.curve(samples)
         guard impacts.count >= 25 else { throw Failure.incomplete }
 
-        // A single tap often occupies several frames. Pick peaks from separate impacts.
+        // A rebound can peak up to two frames after onset. Use peaks for strength
+        // and let the live detector validate spacing from the actual onsets.
         guard let strongest = impacts.max(by: { $0.strength < $1.strength }),
-              let other = impacts.filter({ (0.15...0.36).contains(abs($0.time - strongest.time)) })
+              let other = impacts.filter({ (0.11...0.405).contains(abs($0.time - strongest.time)) })
                 .max(by: { $0.strength < $1.strength }) else { throw Failure.unclear }
         let noise = impacts.filter { abs($0.time - strongest.time) > 0.10 && abs($0.time - other.time) > 0.10 }
         guard noise.count >= 10 else { throw Failure.incomplete }
@@ -119,7 +120,7 @@ enum TapCalibration {
             acceleration: threshold(\.acceleration, ceiling: TapSensitivity.standard.acceleration),
             rotation: threshold(\.rotation, ceiling: TapSensitivity.standard.rotation)
         )
-        fitted.tapInterval = abs(strongest.time - other.time)
+        fitted.tapInterval = nil
         fitted.calibratedAt = Date()
 
         // Only save settings that reproduce the labeled pair through the workout path.
@@ -127,9 +128,10 @@ enum TapCalibration {
         var matches = 0
         for sample in samples {
             switch detector.process(sample: sample, allowTap: true, allowShake: true) {
-            case .doubleTap:
+            case .doubleTap(let interval):
                 let delay = sample.ts - max(strongest.time, other.time)
                 guard (0.12...0.32).contains(delay) else { throw Failure.unclear }
+                fitted.tapInterval = interval
                 matches += 1
             case .shake: throw Failure.unclear
             case nil: break

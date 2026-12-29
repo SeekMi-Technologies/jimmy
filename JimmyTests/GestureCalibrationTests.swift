@@ -36,6 +36,18 @@ struct GestureCalibrationTests {
         }
     }
 
+    @Test func spacingUsesOnsetsWhenFirstReboundIsStronger() throws {
+        var samples = lightPair(scale: 0)
+        for (index, strength) in [(18, 1.4), (19, -0.6), (26, 1.3)] {
+            samples[index] = IMUSample(ts: samples[index].ts, pitch: 0, roll: 0, yaw: 0,
+                                       rx: 0, ry: 0, rz: strength * 0.5, gx: 0, gy: -1, gz: 0,
+                                       ax: strength * 0.1, ay: 0, az: 0, label: "calibration", sensorLocation: .right)
+        }
+        let profile = try TapCalibration.fit(samples, preserving: .defaultAirPods4)
+        let interval = try #require(profile.tapInterval)
+        #expect(abs(interval - 0.16) < 0.001)
+    }
+
     @Test func lightPairMustStandOutFromOngoingMotion() throws {
         let profile = try TapCalibration.fit(lightPair(), preserving: .defaultAirPods4)
         let detector = HeadGestureDetector(profile: profile)
