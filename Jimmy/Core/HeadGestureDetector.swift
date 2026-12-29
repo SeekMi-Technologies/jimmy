@@ -111,8 +111,12 @@ private struct RightEarTapDetector {
 
         guard let previous = history.last,
               sample.acceleration.distanceSquared(to: previous.acceleration) > 0.2 * 0.2,
-              sample.rotation.distanceSquared(to: previous.rotation) > 1,
               sample.ts - (lastImpact ?? -.infinity) > 0.14 else { return nil }
+        let rotationSpike = sample.rotation.distanceSquared(to: previous.rotation) > 1
+        if !rotationSpike {
+            guard let earlier = history.dropLast().last,
+                  previous.rotation.distanceSquared(to: earlier.rotation) > 1 else { return nil }
+        }
         lastImpact = sample.ts
 
         if let firstTap, window.contains(sample.ts - firstTap) {

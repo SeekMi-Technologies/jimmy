@@ -103,6 +103,16 @@ final class HeadGestureDetectorTests: XCTestCase {
         XCTAssertEqual(events.count, 1)
     }
 
+    func testRotationCanLeadEachAccelerationImpactByOneFrame() {
+        var frames = HeadphoneMotionEngine.buildMockFrames(for: .doubleTap, startTs: 100)
+        for index in [13, 24] {
+            frames[index] = makeSample(ts: frames[index].ts, rz: 1.8)
+        }
+        let events = feedFrames(frames, into: HeadGestureDetector(), allowTap: true, allowShake: true)
+        XCTAssertEqual(events.count, 1)
+        guard case .doubleTap = events.first else { return XCTFail("Split tap was missed") }
+    }
+
     func testContinuousShakeSkipsOnceUntilYawSettles() {
         let detector = HeadGestureDetector()
         var skips = 0
