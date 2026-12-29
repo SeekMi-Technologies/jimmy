@@ -86,6 +86,12 @@ public final class HeadphoneMotionEngine: NSObject {
             let ax = motion.userAcceleration.x
             let ay = motion.userAcceleration.y
             let az = motion.userAcceleration.z
+            // Core Motion can switch the source ear during a single recording.
+            let sensorLocation: IMUSample.SensorLocation = switch motion.sensorLocation {
+            case .headphoneLeft: .left
+            case .headphoneRight: .right
+            default: .unknown
+            }
 
             Task { @MainActor [weak owner] in
                 guard let owner else { return }
@@ -105,7 +111,8 @@ public final class HeadphoneMotionEngine: NSObject {
                     ay: ay,
                     az: az,
                     label: meta.label,
-                    setIndex: meta.setIndex
+                    setIndex: meta.setIndex,
+                    sensorLocation: sensorLocation
                 )
                 owner.recordRateAndEmit(sample)
             }

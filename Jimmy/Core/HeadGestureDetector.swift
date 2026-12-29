@@ -1,6 +1,10 @@
 import Foundation
 
 public struct IMUSample: Codable, Sendable, Equatable {
+    public enum SensorLocation: String, Codable, Sendable {
+        case left, right, unknown
+    }
+
     public let ts: Double
     public let pitch: Double
     public let roll: Double
@@ -16,6 +20,8 @@ public struct IMUSample: Codable, Sendable, Equatable {
     public let az: Double
     public let label: String
     public let setIndex: Int
+    /// Older JSONL recordings omit this field. New samples use unknown when no ear is identified.
+    public let sensorLocation: SensorLocation?
 
     public init(
         ts: Double,
@@ -32,7 +38,8 @@ public struct IMUSample: Codable, Sendable, Equatable {
         ay: Double,
         az: Double,
         label: String,
-        setIndex: Int = 0
+        setIndex: Int = 0,
+        sensorLocation: SensorLocation = .unknown
     ) {
         self.ts = ts
         self.pitch = pitch
@@ -49,16 +56,18 @@ public struct IMUSample: Codable, Sendable, Equatable {
         self.az = az
         self.label = label
         self.setIndex = setIndex
+        self.sensorLocation = sensorLocation
     }
 
     public var csvRow: String {
         String(
-            format: "%.4f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%@,%d",
-            ts, pitch, roll, yaw, rx, ry, rz, gx, gy, gz, ax, ay, az, label, setIndex
+            format: "%.4f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%@,%d,%@",
+            ts, pitch, roll, yaw, rx, ry, rz, gx, gy, gz, ax, ay, az, label, setIndex,
+            (sensorLocation ?? .unknown).rawValue
         )
     }
 
-    public static let csvHeader = "ts,pitch,roll,yaw,rx,ry,rz,gx,gy,gz,ax,ay,az,label,set_index"
+    public static let csvHeader = "ts,pitch,roll,yaw,rx,ry,rz,gx,gy,gz,ax,ay,az,label,set_index,sensor_location"
 }
 
 public enum HeadGestureEvent: Equatable, Sendable {
