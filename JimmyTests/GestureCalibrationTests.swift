@@ -75,6 +75,10 @@ struct GestureCalibrationTests {
     }
 
     @Test func rejectsNoiseSingleImpactsAndSourceChanges() {
+        var brushed = lightPair(scale: 1.8)
+        brushed[12] = IMUSample(ts: brushed[12].ts, pitch: 0, roll: 0, yaw: 0,
+                                rx: 0, ry: 0, rz: 0.6, gx: 0, gy: -1, gz: 0,
+                                ax: 0.12, ay: 0, az: 0, label: "calibration", sensorLocation: .right)
         var single = lightPair(scale: 0)
         let pair = lightPair()
         single[18] = pair[18]
@@ -82,7 +86,7 @@ struct GestureCalibrationTests {
         switched[24] = IMUSample(ts: pair[24].ts, pitch: 0, roll: 0, yaw: 0,
                                  rx: 0, ry: 0, rz: 0, gx: 0, gy: -1, gz: 0,
                                  ax: 0, ay: 0, az: 0, label: "calibration", sensorLocation: .left)
-        for samples in [lightPair(scale: 0), single, switched, Array(pair.prefix(20))] {
+        for samples in [lightPair(scale: 0), single, switched, brushed, Array(pair.prefix(20))] {
             #expect(throws: TapCalibration.Failure.self) {
                 try TapCalibration.fit(samples, preserving: .defaultAirPods4)
             }

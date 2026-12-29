@@ -129,8 +129,13 @@ enum TapCalibration {
         for sample in samples {
             switch detector.process(sample: sample, allowTap: true, allowShake: true) {
             case .doubleTap(let interval):
-                let delay = sample.ts - max(strongest.time, other.time)
-                guard (0.12...0.32).contains(delay) else { throw Failure.unclear }
+                // Allow two frames of rebound and one sample of settling jitter.
+                // Both onsets must correspond to the labeled impacts.
+                let secondDelay = sample.ts - max(strongest.time, other.time)
+                let firstDelay = sample.ts - interval - min(strongest.time, other.time)
+                let settlingWindow = 0.17...0.29
+                guard settlingWindow.contains(firstDelay), settlingWindow.contains(secondDelay),
+                      abs(firstDelay - secondDelay) <= 0.045 else { throw Failure.unclear }
                 fitted.tapInterval = interval
                 matches += 1
             case .shake: throw Failure.unclear
