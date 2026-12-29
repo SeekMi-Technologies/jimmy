@@ -99,10 +99,10 @@ final class WorkoutCoordinatorE2ETests: XCTestCase {
             clock = (frames.last?.ts ?? clock) + 1.0
         }
 
-        // 2. Ready -> accidental single nod ignored; unified Double Nod starts Weighted Pull-Up Set 1
+        // 2. Ready -> accidental single nod ignored; unified Double tap starts Weighted Pull-Up Set 1
         feed(.nod)
         XCTAssertEqual(coordinator.snapshot.phase, .ready, "Single nod must not accidentally start set")
-        feed(.doubleNod)
+        feed(.doubleTap)
         XCTAssertEqual(coordinator.snapshot.phase, .active)
         XCTAssertEqual(coordinator.snapshot.activeSetIndex, 1)
         XCTAssertEqual(coordinator.snapshot.remainingSeconds, 0, "Reps set must not have a countdown")
@@ -110,7 +110,7 @@ final class WorkoutCoordinatorE2ETests: XCTestCase {
         // A single nod cannot finish this set.
         feed(.nod)
         XCTAssertEqual(coordinator.snapshot.phase, .active, "Single nod during active set must NOT finish set")
-        feed(.doubleNod)
+        feed(.doubleTap)
         XCTAssertEqual(coordinator.snapshot.phase, .rest)
         XCTAssertEqual(coordinator.snapshot.currentStep?.setIndex, 2)
 
@@ -123,7 +123,7 @@ final class WorkoutCoordinatorE2ETests: XCTestCase {
 
         // 7. Complete Set 1 again immediately after undo -> Rest
         clock += 1.5
-        feed(.doubleNod)
+        feed(.doubleTap)
         XCTAssertEqual(coordinator.snapshot.phase, .rest)
 
         // 9. Siri AddRestTimeIntent extends rest by +60s
@@ -140,13 +140,13 @@ final class WorkoutCoordinatorE2ETests: XCTestCase {
         let resumePrompts = spyVoice.spokenCues.dropFirst(cuesBeforeReconnect).filter { $0 == CoachCueFormatter.resumePrompt() }
         XCTAssertEqual(resumePrompts.count, 1, "Duplicate AirPods reconnect callbacks must debounce resume prompt")
 
-        // Unified Double Nod resumes from Paused back to Rest
+        // Unified Double tap resumes from Paused back to Rest
         clock += 3.5
-        feed(.doubleNod)
+        feed(.doubleTap)
         XCTAssertEqual(coordinator.snapshot.phase, .rest)
 
-        // A fresh double nod ends rest without starting the next set.
-        feed(.doubleNod)
+        // A fresh double tap ends rest without starting the next set.
+        feed(.doubleTap)
         XCTAssertEqual(coordinator.snapshot.phase, .ready)
         XCTAssertFalse(coordinator.snapshot.isExtraRestActive)
         XCTAssertEqual(coordinator.snapshot.currentStep?.setIndex, 2)
@@ -165,10 +165,10 @@ final class WorkoutCoordinatorE2ETests: XCTestCase {
 
         // Final completion saves once and ignores shake.
         clock += 1.0
-        feed(.doubleNod)
+        feed(.doubleTap)
         XCTAssertEqual(coordinator.snapshot.phase, .active)
         clock += 4.0
-        feed(.doubleNod)
+        feed(.doubleTap)
         XCTAssertEqual(coordinator.snapshot.phase, .completed)
         feed(.shake)
         XCTAssertEqual(coordinator.snapshot.phase, .completed)
@@ -200,7 +200,7 @@ final class WorkoutCoordinatorE2ETests: XCTestCase {
         XCTAssertEqual(jsonlLines.count, fedSamples)
     }
 
-    func testTwoFreshDoubleNodsStartAndFinishTimedSet() {
+    func testDoubleTapStartsTimedSetAndOnlyButtonCanFinishEarly() {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("jimmy-timed-e2e-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -225,16 +225,18 @@ final class WorkoutCoordinatorE2ETests: XCTestCase {
         coordinator.startWorkout(name: "Timed Test", blocks: [plank])
         XCTAssertEqual(coordinator.snapshot.phase, .ready)
 
-        // Double nod in READY starts the timed set
+        // Double tap in READY starts the timed set
         let start = ProcessInfo.processInfo.systemUptime
-        for f in HeadphoneMotionEngine.buildMockFrames(for: .doubleNod, startTs: start) {
+        for f in HeadphoneMotionEngine.buildMockFrames(for: .doubleTap, startTs: start) {
             coordinator.handleIncomingIMUSample(f)
         }
         XCTAssertEqual(coordinator.snapshot.phase, .active)
 
-        for f in HeadphoneMotionEngine.buildMockFrames(for: .doubleNod, startTs: start + 1.0) {
+        for f in HeadphoneMotionEngine.buildMockFrames(for: .doubleTap, startTs: start + 1.0) {
             coordinator.handleIncomingIMUSample(f)
         }
+        XCTAssertEqual(coordinator.snapshot.phase, .active)
+        _ = coordinator.handlePrimaryAdvance(source: "UI")
         XCTAssertEqual(coordinator.snapshot.phase, .completed)
         coordinator.stopWorkout(saveHistory: false)
     }

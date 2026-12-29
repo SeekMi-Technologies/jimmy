@@ -177,7 +177,8 @@ public final class HeadGestureDetector {
         if allowTap {
             if let interval = taps.process(sample, window: profile.tapWindow) {
                 clearPendingGesture()
-                blockedUntil = sample.ts + 0.4
+                // Settling already takes ~220 ms. Allow a fresh baseline for pairs a second apart.
+                blockedUntil = sample.ts + 0.30
                 return .doubleTap(interval: interval)
             }
         } else {

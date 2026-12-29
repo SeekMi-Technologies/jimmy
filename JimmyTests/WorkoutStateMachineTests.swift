@@ -37,6 +37,28 @@ final class WorkoutStateMachineTests: XCTestCase {
         ]
     }
 
+    func testDormTestMovesFromThirtySecondsOfHopsToTwoTwentyRepSets() {
+        let sm = WorkoutStateMachine()
+        _ = sm.startWorkout(blocks: WorkoutPlan.dormTest.blocks, now: t0)
+        XCTAssertEqual(sm.currentStep?.imuLabel, "hops_in_place")
+        _ = sm.triggerStart(now: t0)
+        _ = sm.tick(now: t0.addingTimeInterval(29))
+        XCTAssertEqual(sm.phase, .active)
+        _ = sm.tick(now: t0.addingTimeInterval(30))
+        var now = t0.addingTimeInterval(31)
+        for label in ["push_up", "squat"] {
+            XCTAssertEqual(sm.phase, .ready)
+            XCTAssertEqual(sm.currentStep?.imuLabel, label)
+            XCTAssertEqual(sm.currentStep?.targetReps, 20)
+            _ = sm.triggerStart(now: now)
+            now.addTimeInterval(40)
+            _ = sm.tick(now: now)
+            XCTAssertEqual(sm.phase, .active)
+            _ = sm.completeActiveSet(now: now)
+        }
+        XCTAssertEqual(sm.phase, .completed)
+    }
+
     func testIllegalTransitionsAreStrictNoOpsAcrossAllPhases() {
         let sm = WorkoutStateMachine()
 

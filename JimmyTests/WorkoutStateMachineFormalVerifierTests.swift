@@ -303,7 +303,7 @@ final class WorkoutStateMachineFormalVerifierTests: XCTestCase {
     }
 
     /// Verifies the Live Activity Lock-Step Bijection Invariant through WorkoutCoordinator + SpyLiveActivityClient:
-    /// After EVERY transition (Start, Double-Nod READY->ACTIVE, Double-Nod ACTIVE->REST, Manual Undo REST->ACTIVE,
+    /// After EVERY transition (Start, Double-Tap READY->ACTIVE, Double-Tap ACTIVE->REST, Manual Undo REST->ACTIVE,
     /// Complete->REST->Extra Rest, End Rest Early->READY, Skip Set, Exercise Change->Free READY, Pause/Resume),
     /// Dynamic Island / Lock Screen ContentState MUST strictly match App state with valid Apple-native timer intervals.
     @MainActor
@@ -338,17 +338,17 @@ final class WorkoutStateMachineFormalVerifierTests: XCTestCase {
         XCTAssertEqual(spyLA.latestState?.isExtraRest, false)
         XCTAssertNil(spyLA.latestState?.timerStartDate)
 
-        // 2. Double-Nod / Start Set -> ACTIVE with reps
-        _ = coordinator.handlePrimaryAdvance(source: "DoubleNod")
+        // 2. Double-Tap / Start Set -> ACTIVE with reps
+        _ = coordinator.handlePrimaryAdvance(source: "DoubleTap")
         XCTAssertEqual(coordinator.snapshot.phase, .active)
-        XCTAssertEqual(spyLA.latestState?.phase, .active, "Dynamic Island must not stay stuck in READY after Double-Nod")
+        XCTAssertEqual(spyLA.latestState?.phase, .active, "Dynamic Island must not stay stuck in READY after Double-Tap")
         XCTAssertEqual(spyLA.latestState?.isCountdown, false)
         XCTAssertEqual(spyLA.latestState?.metric, "20 reps")
         XCTAssertNil(spyLA.latestState?.timerStartDate)
         XCTAssertNil(spyLA.latestState?.timerEndDate)
 
         // 3. Complete Set 1/2 -> Live Activity MUST switch to REST with native countdown timer
-        _ = coordinator.handlePrimaryAdvance(source: "DoubleNod")
+        _ = coordinator.handlePrimaryAdvance(source: "DoubleTap")
         XCTAssertEqual(coordinator.snapshot.phase, .rest)
         XCTAssertEqual(spyLA.latestState?.phase, .rest)
         XCTAssertEqual(spyLA.latestState?.setBadge, "Set 2/2")
@@ -365,7 +365,7 @@ final class WorkoutStateMachineFormalVerifierTests: XCTestCase {
         XCTAssertNil(spyLA.latestState?.timerStartDate)
 
         // 5. Complete Set 1/2 again -> End Rest Early -> Live Activity MUST enter READY (Set 2/2, no Extra Rest)
-        _ = coordinator.handlePrimaryAdvance(source: "DoubleNod")
+        _ = coordinator.handlePrimaryAdvance(source: "DoubleTap")
         XCTAssertEqual(spyLA.latestState?.phase, .rest)
         _ = coordinator.handlePrimaryAdvance(source: "UI")
         XCTAssertEqual(coordinator.snapshot.phase, .ready)
@@ -374,9 +374,9 @@ final class WorkoutStateMachineFormalVerifierTests: XCTestCase {
         XCTAssertEqual(spyLA.latestState?.isExtraRest, false)
 
         // 6. Start Set 2/2 -> Complete Set 2/2 -> Free exercise transition to Bodyweight Squat READY
-        _ = coordinator.handlePrimaryAdvance(source: "DoubleNod")
+        _ = coordinator.handlePrimaryAdvance(source: "DoubleTap")
         XCTAssertEqual(spyLA.latestState?.phase, .active)
-        _ = coordinator.handlePrimaryAdvance(source: "DoubleNod")
+        _ = coordinator.handlePrimaryAdvance(source: "DoubleTap")
         XCTAssertEqual(coordinator.snapshot.phase, .ready)
         XCTAssertEqual(spyLA.latestState?.phase, .ready)
         XCTAssertEqual(spyLA.latestState?.exerciseName, "Bodyweight Squat")
@@ -394,7 +394,7 @@ final class WorkoutStateMachineFormalVerifierTests: XCTestCase {
         coordinator.handlePause(reason: .manual, source: "UI")
         XCTAssertEqual(spyLA.latestState?.phase, .paused)
         XCTAssertEqual(spyLA.latestState?.pauseReason, .manual)
-        _ = coordinator.handlePrimaryAdvance(source: "DoubleNod")
+        _ = coordinator.handlePrimaryAdvance(source: "DoubleTap")
         XCTAssertEqual(spyLA.latestState?.phase, .ready)
         XCTAssertNil(spyLA.latestState?.pauseReason)
     }
@@ -500,28 +500,33 @@ final class WorkoutStateMachineFormalVerifierTests: XCTestCase {
         }
 
         coordinator.startWorkout(plan: .homeTest)
-        gesture(.doubleNod, expecting: .active, set: 1)
-        gesture(.doubleNod, expecting: .rest, set: 2)
+        gesture(.doubleTap, expecting: .active, set: 1)
+        gesture(.doubleTap, expecting: .rest, set: 2)
         let rest = coordinator.version
         session.onStatus?(.running)
         XCTAssertEqual(card.updateCalls.count, 3)
         XCTAssertEqual(card.latestState?.version, rest)
         gesture(.shake, expecting: .rest, set: 2)
-        gesture(.doubleNod, expecting: .ready, set: 2)
+        gesture(.doubleTap, expecting: .ready, set: 2)
         XCTAssertFalse(coordinator.snapshot.isExtraRestActive)
         coordinator.perform(.endRest, expectedVersion: rest)
         XCTAssertEqual(coordinator.snapshot.phase, .ready)
         gesture(.shake, expecting: .ready, set: 3)
         coordinator.handlePause(reason: .manual)
-        gesture(.doubleNod, expecting: .ready, set: 3)
-        gesture(.doubleNod, expecting: .active, set: 3)
-        gesture(.doubleNod, expecting: .ready, set: 1)
-        gesture(.doubleNod, expecting: .active, set: 1)
+        gesture(.doubleTap, expecting: .ready, set: 3)
+        gesture(.doubleTap, expecting: .active, set: 3)
+        gesture(.doubleTap, expecting: .ready, set: 1)
+        gesture(.doubleTap, expecting: .active, set: 1)
         XCTAssertTrue(coordinator.presentation.isCountdown)
-        gesture(.doubleNod, expecting: .rest, set: 2)
-        gesture(.doubleNod, expecting: .ready, set: 2)
-        gesture(.doubleNod, expecting: .active, set: 2)
-        gesture(.doubleNod, expecting: .completed, set: 2)
+        gesture(.doubleTap, expecting: .active, set: 1)
+        _ = coordinator.handlePrimaryAdvance(source: "UI")
+        XCTAssertEqual(coordinator.snapshot.phase, .rest)
+        gesture(.doubleTap, expecting: .ready, set: 2)
+        gesture(.doubleTap, expecting: .active, set: 2)
+        gesture(.doubleTap, expecting: .active, set: 2)
+        _ = coordinator.handlePrimaryAdvance(source: "UI")
+        XCTAssertEqual(coordinator.snapshot.phase, .completed)
+        XCTAssertEqual(card.latestState, coordinator.presentation)
         XCTAssertEqual(session.events, [.starting, .paused, .running])
         XCTAssertEqual(card.startCalls.count, 1)
         try await Task.sleep(for: .seconds(3.3))
@@ -696,25 +701,19 @@ final class WorkoutStateMachineFormalVerifierTests: XCTestCase {
         XCTFail("ActivityKit did not converge to the second workout. \(coordinator.eventLogs)")
     }
 
-    /// Verifies that CalibrationSessionEngine.restart() resets oversized thresholds back to default baseline.
-    func testCalibrationRestartClearsPreviousOversizedProfile() {
-        let oversized = GestureCalibrationProfile(
-            nodAxis: Vec3(x: 1, y: 0, z: 0),
-            shakeAxis: Vec3(x: 0, y: 0, z: 1),
-            nodPeakThreshold: 3.8,
-            shakePeakThreshold: 4.5,
-            nodMaxCrossAxis: 1.5,
-            shakeMaxCrossAxis: 1.8,
-            baselineNoiseFloor: 0.2,
-            isPersonalized: true
-        )
-        let engine = CalibrationSessionEngine(initialProfile: oversized)
-        XCTAssertEqual(engine.activeProfile.nodPeakThreshold, 3.8, accuracy: 0.001)
-
-        _ = engine.restart()
-        XCTAssertFalse(engine.activeProfile.isPersonalized)
-        XCTAssertEqual(engine.activeProfile.nodPeakThreshold, GestureCalibrationProfile.defaultAirPods4.nodPeakThreshold, accuracy: 0.001)
-        XCTAssertEqual(engine.activeProfile.shakePeakThreshold, GestureCalibrationProfile.defaultAirPods4.shakePeakThreshold, accuracy: 0.001)
+    @MainActor
+    func testCalibrationResetRestoresStandardTapWindow() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = JSONGestureCalibrationStore(directory: directory)
+        let coordinator = WorkoutCoordinator(calibrationStore: store)
+        var profile = GestureCalibrationProfile.defaultAirPods4
+        profile.tapInterval = 0.2
+        try coordinator.saveCalibrationProfile(profile)
+        XCTAssertEqual(coordinator.gestureDetector.profile.tapInterval, 0.2)
+        coordinator.resetCalibrationProfile()
+        XCTAssertNil(try store.loadProfile())
+        XCTAssertEqual(coordinator.gestureDetector.profile, .defaultAirPods4)
     }
 }
 

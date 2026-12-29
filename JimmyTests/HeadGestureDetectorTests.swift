@@ -2,124 +2,77 @@ import XCTest
 @testable import Jimmy
 
 final class HeadGestureDetectorTests: XCTestCase {
-    private func makeSample(ts: Double, rx: Double = 0, ry: Double = 0, rz: Double = 0) -> IMUSample {
+    private func makeSample(ts: Double, rx: Double = 0, ry: Double = 0, rz: Double = 0,
+                            ax: Double = 0, ear: IMUSample.SensorLocation = .right) -> IMUSample {
         IMUSample(
             ts: ts,
             pitch: 0, roll: 0, yaw: 0,
             rx: rx, ry: ry, rz: rz,
             gx: 0, gy: -1, gz: 0,
-            ax: 0, ay: 0, az: 0,
+            ax: ax, ay: 0, az: 0,
             label: "test",
-            setIndex: 1
+            setIndex: 1, sensorLocation: ear
         )
     }
 
     private func feedFrames(
         _ frames: [IMUSample],
         into detector: HeadGestureDetector,
-        allowNod: Bool,
+        allowTap: Bool,
         allowShake: Bool
     ) -> [HeadGestureEvent] {
         var events: [HeadGestureEvent] = []
         for f in frames {
-            if let ev = detector.process(sample: f, allowNod: allowNod, allowShake: allowShake) {
+            if let ev = detector.process(sample: f, allowTap: allowTap, allowShake: allowShake) {
                 events.append(ev)
             }
         }
         return events
     }
 
-    func testDoubleNodFiresWhenAllowedAndStaysSilentWhenDisallowed() {
+    func testRightTapFiresOnceOnlyWhenAllowed() throws {
+        let frames = HeadphoneMotionEngine.buildMockFrames(for: .doubleTap, startTs: 100)
         let detector = HeadGestureDetector()
-        let frames = HeadphoneMotionEngine.buildMockFrames(for: .doubleNod, startTs: 10.0)
-
-        XCTAssertTrue(
-            feedFrames(frames, into: detector, allowNod: false, allowShake: false).isEmpty,
-            "Double nod must never fire when allowNod is false"
-        )
-
-        detector.reset()
-        let events = feedFrames(frames, into: detector, allowNod: true, allowShake: false)
-        XCTAssertEqual(events, [.nod])
+        XCTAssertTrue(feedFrames(frames, into: detector, allowTap: false, allowShake: true).isEmpty)
+        let events = feedFrames(frames, into: detector, allowTap: true, allowShake: true)
+        XCTAssertEqual(events.count, 1)
+        guard case .doubleTap(let interval) = events.first else { return XCTFail("Expected a tap") }
+        XCTAssertEqual(interval, 0.22, accuracy: 0.001)
     }
 
-    func testSingleNodAndSpacedExerciseRepsDoNotTriggerDoubleNod() {
-        let detector = HeadGestureDetector()
-        let single = HeadphoneMotionEngine.buildMockFrames(for: .nod, startTs: 10.0)
-        XCTAssertTrue(
-            feedFrames(single, into: detector, allowNod: true, allowShake: false).isEmpty,
-            "An accidental single nod during a set must NOT trigger confirmation"
-        )
-
-        // Two single nods spaced 1.5s apart (like two strength reps) exceed doubleNodMaxInterval (0.95s)
-        detector.reset()
-        let rep1 = HeadphoneMotionEngine.buildMockFrames(for: .nod, startTs: 20.0)
-        let rep2 = HeadphoneMotionEngine.buildMockFrames(for: .nod, startTs: 21.5)
-        XCTAssertTrue(
-            feedFrames(rep1 + rep2, into: detector, allowNod: true, allowShake: false).isEmpty,
-            "Spaced exercise reps (> 0.95s apart) must NOT trigger double nod"
-        )
-    }
-
-    func testNaturalAirPods4DoubleNodPeak145RadPerSecAt50HzTriggersOnce() {
-        let detector = HeadGestureDetector()
-        let dt = 1.0 / 50.0
-        var ts = 20.0
-        var frames: [IMUSample] = []
-
-        for _ in 0..<8 { frames.append(makeSample(ts: ts)); ts += dt }
-        // Two natural AirPods 4 downward nods (~ -1.45 rad/s) then return up (~ +1.15 rad/s)
-        for pulse in 0..<2 {
-            for i in 0..<6 {
-                let v = sin(Double(i + 1) / 7.0 * .pi) * -1.45
-                frames.append(makeSample(ts: ts, rx: v, ry: v * 0.15, rz: v * 0.2))
-                ts += dt
-            }
-            for i in 0..<6 {
-                let v = sin(Double(i + 1) / 7.0 * .pi) * 1.15
-                frames.append(makeSample(ts: ts, rx: v, ry: v * 0.15, rz: v * 0.2))
-                ts += dt
-            }
-            if pulse == 0 {
-                for _ in 0..<5 { frames.append(makeSample(ts: ts)); ts += dt }
-            }
+    func testRejectsNormalMotionAndDiscontinuousPairs() {
+        for script in [MockGestureScript.nod, .musicVibe, .still] {
+            let frames = HeadphoneMotionEngine.buildMockFrames(for: script, startTs: 100)
+            XCTAssertTrue(feedFrames(frames, into: HeadGestureDetector(), allowTap: true, allowShake: true).isEmpty)
         }
-        for _ in 0..<15 { frames.append(makeSample(ts: ts)); ts += dt }
-
-        let events = feedFrames(frames, into: detector, allowNod: true, allowShake: false)
-        XCTAssertEqual(events, [.nod])
-    }
-
-    func testBidirectionalDoubleNodWorksConsumesExactlyTwoPulses() {
-        let detector = HeadGestureDetector()
-        let dt = 1.0 / 50.0
-        var ts = 30.0
-        var frames: [IMUSample] = []
-
-        // Up-first then down double nod, plus an immediate 3rd pulse -> still only 1 event
-        for pulse in 0..<3 {
-            for i in 0..<6 {
-                frames.append(makeSample(ts: ts, rx: sin(Double(i + 1) / 7.0 * .pi) * 1.6))
-                ts += dt
-            }
-            for i in 0..<6 {
-                frames.append(makeSample(ts: ts, rx: sin(Double(i + 1) / 7.0 * .pi) * -1.4))
-                ts += dt
-            }
-            if pulse < 2 {
-                for _ in 0..<5 { frames.append(makeSample(ts: ts)); ts += dt }
-            }
+        let frames = HeadphoneMotionEngine.buildMockFrames(for: .doubleTap, startTs: 100)
+        for ear in [IMUSample.SensorLocation.left, .unknown] {
+            var switched = frames
+            switched[20] = makeSample(ts: frames[20].ts, ear: ear)
+            XCTAssertTrue(feedFrames(switched, into: HeadGestureDetector(), allowTap: true, allowShake: true).isEmpty)
         }
-        let events = feedFrames(frames, into: detector, allowNod: true, allowShake: false)
-        XCTAssertEqual(events, [.nod], "Bidirectional double nod should fire once")
+        var missing = frames
+        missing.remove(at: 20)
+        XCTAssertTrue(feedFrames(missing, into: HeadGestureDetector(), allowTap: true, allowShake: true).isEmpty)
     }
 
-    func testConsecutiveDoubleNodsWithoutCooldownBothFire() {
+    func testMotionBeforeBetweenOrAfterImpactsRejectsPair() {
+        for range in [4...10, 19...22, 30...34] {
+            var frames = HeadphoneMotionEngine.buildMockFrames(for: .doubleTap, startTs: 100)
+            for index in range {
+                frames[index] = makeSample(ts: frames[index].ts, rx: 4, ax: 0.45)
+            }
+            XCTAssertTrue(feedFrames(frames, into: HeadGestureDetector(), allowTap: true, allowShake: false).isEmpty)
+        }
+    }
+
+    func testPhaseBoundaryCancelsPendingPair() {
         let detector = HeadGestureDetector()
-        let dn1 = HeadphoneMotionEngine.buildMockFrames(for: .doubleNod, startTs: 80.0)
-        let dn2 = HeadphoneMotionEngine.buildMockFrames(for: .doubleNod, startTs: 80.8)
-        let events = feedFrames(Array(dn1.prefix(40)) + dn2, into: detector, allowNod: true, allowShake: false)
-        XCTAssertEqual(events, [.nod, .nod], "Two distinct double nods spaced 0.8s apart must both fire")
+        let frames = HeadphoneMotionEngine.buildMockFrames(for: .doubleTap, startTs: 100)
+        for (index, frame) in frames.enumerated() {
+            if index == 30 { detector.clearPendingGesture(at: frame) }
+            XCTAssertNil(detector.process(sample: frame, allowTap: true, allowShake: true))
+        }
     }
 
     func testContinuousShakeSkipsOnceUntilYawSettles() {
@@ -129,7 +82,7 @@ final class HeadGestureDetectorTests: XCTestCase {
             let moving = frame < 60 || frame >= 81
             let yaw = moving ? 3 * sin(Double(frame) * .pi / 10) : 0
             let sample = makeSample(ts: Double(frame) / 50, rz: yaw)
-            if detector.process(sample: sample, allowNod: true, allowShake: true) == .shake {
+            if detector.process(sample: sample, allowTap: true, allowShake: true) == .shake {
                 skips += 1
                 detector.clearPendingGesture(at: sample)
             }
@@ -157,9 +110,9 @@ final class HeadGestureDetectorTests: XCTestCase {
         }
         for _ in 0..<10 { frames.append(makeSample(ts: ts)); ts += dt }
 
-        XCTAssertTrue(feedFrames(frames, into: detector, allowNod: true, allowShake: false).isEmpty)
+        XCTAssertTrue(feedFrames(frames, into: detector, allowTap: true, allowShake: false).isEmpty)
 
         detector.reset()
-        XCTAssertEqual(feedFrames(frames, into: detector, allowNod: true, allowShake: true), [.shake])
+        XCTAssertEqual(feedFrames(frames, into: detector, allowTap: true, allowShake: true), [.shake])
     }
 }
