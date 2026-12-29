@@ -52,22 +52,26 @@ final class HealthWorkoutSession: NSObject, WorkoutSessionControlling, HKWorkout
             Task { [weak self] in
                 guard let self else { return }
                 do {
-                    try await store.requestAuthorization(toShare: [workout], read: [])
-                    requestingAccess = false
-                    guard wantsSession else { return }
-                    if store.authorizationStatus(for: workout) == .sharingAuthorized {
-                        begin()
-                    } else {
-                        onStatus?(.unavailable("Allow Workouts in Health"))
-                    }
+                    try await requestWorkoutAccess()
                 } catch {
-                    requestingAccess = false
                     if wantsSession { onStatus?(.unavailable(error.localizedDescription)) }
                 }
             }
         case .sharingAuthorized:
             begin()
         default:
+            onStatus?(.unavailable("Allow Workouts in Health"))
+        }
+    }
+
+    private func requestWorkoutAccess() async throws {
+        defer { requestingAccess = false }
+        try await store.requestAuthorization(toShare: [workout], read: [])
+        // A new workout can start while History is showing the permission sheet.
+        guard wantsSession, session == nil, !ending else { return }
+        if store.authorizationStatus(for: workout) == .sharingAuthorized {
+            begin()
+        } else {
             onStatus?(.unavailable("Allow Workouts in Health"))
         }
     }
@@ -91,8 +95,13 @@ final class HealthWorkoutSession: NSObject, WorkoutSessionControlling, HKWorkout
     }
 
     func save(id: UUID, timeline: WorkoutTimeline) async throws -> HealthSaveStatus {
-        guard HKHealthStore.isHealthDataAvailable(),
-              store.authorizationStatus(for: workout) == .sharingAuthorized else {
+        guard HKHealthStore.isHealthDataAvailable() else { return .unavailable }
+        if store.authorizationStatus(for: workout) == .notDetermined,
+           UIApplication.shared.applicationState == .active, !requestingAccess {
+            requestingAccess = true
+            try await requestWorkoutAccess()
+        }
+        guard store.authorizationStatus(for: workout) == .sharingAuthorized else {
             return .unavailable
         }
         // A separate builder lets us replay the final, undo-corrected timeline
