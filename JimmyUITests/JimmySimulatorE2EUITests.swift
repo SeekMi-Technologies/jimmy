@@ -140,19 +140,19 @@ final class JimmySimulatorE2EUITests: XCTestCase {
 
         let title = app.staticTexts["calibrationStepTitle"]
         XCTAssertTrue(title.waitForExistence(timeout: 5))
-        XCTAssertEqual(title.label, "Double-tap the right AirPod")
+        XCTAssertEqual(title.label, "Right AirPod")
+        app.buttons["Start"].tap()
         let doubleTapButton = app.buttons["Double Tap"]
         let badge = app.staticTexts["sandboxFeedbackBadge"]
         doubleTapButton.tap()
-        XCTAssertTrue(badge.waitForExistence(timeout: 4))
-        XCTAssertEqual(badge.label, "One more pair")
-        doubleTapButton.tap()
+        XCTAssertTrue(app.staticTexts["sampleCount"].wait(for: \.label, toEqual: "50 samples", timeout: 4))
+        app.buttons["Stop"].tap()
         expectation(for: NSPredicate(format: "label == %@", "Calibrated · Live Test"), evaluatedWith: title)
         waitForExpectations(timeout: 5)
         saveScreenshot(app: app, name: "09-calibration-sandbox-ready")
 
         doubleTapButton.tap()
-        expectation(for: NSPredicate(format: "label == %@", "Double tap detected"), evaluatedWith: badge)
+        expectation(for: NSPredicate(format: "label == %@", "Double taps · 1"), evaluatedWith: badge)
         waitForExpectations(timeout: 4)
         app.buttons["Shake"].tap()
         expectation(for: NSPredicate(format: "label == %@", "Shake detected"), evaluatedWith: badge)

@@ -3,26 +3,66 @@ import Testing
 @testable import Jimmy
 
 struct GestureCalibrationTests {
-    @Test func twoPairsLearnSpacingAndKeepShakeSettings() throws {
-        var profile = GestureCalibrationProfile.defaultAirPods4
-        profile.shakePeakThreshold = 1.9
-        var calibration = TapCalibration()
-        let first = calibration.record(0.20, preserving: profile)
-        #expect(first == nil)
-        let second = calibration.record(0.24, preserving: profile)
-        let result = try #require(second)
-        #expect(result.tapInterval == 0.22)
-        #expect(result.shakePeakThreshold == 1.9)
-        #expect(result.tapWindow.lowerBound == 0.15)
-        #expect(!result.tapWindow.contains(0.32))
+    private func lightPair(scale: Double = 1) -> [IMUSample] {
+        (0..<60).map { index in
+            let hit = index == 18 || index == 29
+            let noise = Double(index % 2) * 0.002
+            return IMUSample(ts: Double(index) / 50, pitch: 0, roll: 0, yaw: 0,
+                             rx: 0, ry: 0, rz: hit ? 0.5 * scale : noise,
+                             gx: 0, gy: -1, gz: 0, ax: hit ? 0.1 * scale : noise,
+                             ay: 0, az: 0, label: "calibration", sensorLocation: .right)
+        }
     }
 
-    @Test func inconsistentPairsRestartLearning() {
-        var calibration = TapCalibration()
-        _ = calibration.record(0.16, preserving: .defaultAirPods4)
-        let second = calibration.record(0.34, preserving: .defaultAirPods4)
-        #expect(second == nil)
-        #expect(calibration.intervals == [0.34])
+    @Test func learnOneLightPairWithoutPassingOldThresholds() throws {
+        var profile = GestureCalibrationProfile.defaultAirPods4
+        profile.shakePeakThreshold = 1.9
+        let detector = HeadGestureDetector(profile: profile)
+        let samples = lightPair(scale: 0.75)
+        let before = samples.compactMap { detector.process(sample: $0, allowTap: true, allowShake: true) }
+        #expect(before.isEmpty)
+        let fitted = try TapCalibration.fit(samples, preserving: profile)
+        #expect(fitted.shakePeakThreshold == 1.9)
+        #expect(fitted.tapWindow.contains(0.22))
+        let limit = try #require(fitted.tapSensitivity)
+        #expect(limit.acceleration < 0.1)
+        #expect(limit.rotation < 0.5)
+        detector.profile = fitted
+        let after = lightPair(scale: 0.6).compactMap { detector.process(sample: $0, allowTap: true, allowShake: true) }
+        #expect(after.count == 1)
+        guard case .doubleTap = after.first else {
+            Issue.record("Expected a slightly lighter tap to trigger")
+            return
+        }
+    }
+
+    @Test func lightPairMustStandOutFromOngoingMotion() throws {
+        let profile = try TapCalibration.fit(lightPair(), preserving: .defaultAirPods4)
+        let detector = HeadGestureDetector(profile: profile)
+        var samples = lightPair()
+        for index in 6...15 {
+            let sign = index.isMultiple(of: 2) ? 1.0 : -1.0
+            samples[index] = IMUSample(ts: samples[index].ts, pitch: 0, roll: 0, yaw: 0,
+                                       rx: sign * 0.1, ry: 0, rz: 0, gx: 0, gy: -1, gz: 0,
+                                       ax: sign * 0.02, ay: 0, az: 0, label: "motion", sensorLocation: .right)
+        }
+        let events = samples.compactMap { detector.process(sample: $0, allowTap: true, allowShake: true) }
+        #expect(events.isEmpty)
+    }
+
+    @Test func rejectsNoiseSingleImpactsAndSourceChanges() {
+        var single = lightPair(scale: 0)
+        let pair = lightPair()
+        single[18] = pair[18]
+        var switched = pair
+        switched[24] = IMUSample(ts: pair[24].ts, pitch: 0, roll: 0, yaw: 0,
+                                 rx: 0, ry: 0, rz: 0, gx: 0, gy: -1, gz: 0,
+                                 ax: 0, ay: 0, az: 0, label: "calibration", sensorLocation: .left)
+        for samples in [lightPair(scale: 0), single, switched, Array(pair.prefix(20))] {
+            #expect(throws: TapCalibration.Failure.self) {
+                try TapCalibration.fit(samples, preserving: .defaultAirPods4)
+            }
+        }
     }
 
     @Test func existingCalibrationWithoutTapIntervalRetainsShake() throws {
@@ -49,7 +89,8 @@ struct GestureCalibrationTests {
             shakeAxis: Vec3(x: -0.5, y: 0.0, z: 0.866),
             shakePeakThreshold: 1.95,
             shakeMaxCrossAxis: 1.46,
-            tapInterval: 0.22
+            tapInterval: 0.22,
+            tapSensitivity: TapSensitivity(acceleration: 0.08, rotation: 0.6)
         )
 
         try store.save(profile)

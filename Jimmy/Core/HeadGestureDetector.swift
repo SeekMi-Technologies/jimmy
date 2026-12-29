@@ -75,7 +75,11 @@ public enum HeadGestureEvent: Equatable, Sendable {
     case shake
 }
 
-private extension IMUSample {
+extension IMUSample {
+    func follows(_ previous: IMUSample) -> Bool {
+        sensorLocation == previous.sensorLocation && (0.001...0.030).contains(ts - previous.ts)
+    }
+
     var rotation: Vec3 { Vec3(x: rx, y: ry, z: rz) }
     var acceleration: Vec3 { Vec3(x: ax, y: ay, z: az) }
 }
@@ -89,14 +93,15 @@ private struct RightEarTapDetector {
 
     var isTrackingTap: Bool { firstTap != nil || pending != nil }
 
-    mutating func process(_ sample: IMUSample, window: ClosedRange<TimeInterval>) -> TimeInterval? {
+    mutating func process(_ sample: IMUSample, profile: GestureCalibrationProfile) -> TimeInterval? {
+        let window = profile.tapWindow
         guard sample.sensorLocation == .right else { return nil }
         if let firstTap, sample.ts - firstTap > window.upperBound {
             self.firstTap = nil
         }
         defer {
             history.append(sample)
-            if history.count > 40 { history.removeFirst() }
+            if history.count > 60 { history.removeFirst() }
         }
         // At 50 Hz the settling window normally spans eight samples.
         // Removing or reseating the bud tends to produce sustained rotation here.
@@ -106,17 +111,16 @@ private struct RightEarTapDetector {
             let settled = history.drop { $0.ts - pending.second < 0.07 }
             let tail = settled + [sample]
             guard tail.count >= 5, meanSquare(tail, of: \.rotation) < 2 * 2 else { return nil }
+            guard hasDistinctPeaks(first: pending.second - pending.interval, second: pending.second, end: sample)
+            else { return nil }
             return pending.interval
         }
 
         guard let previous = history.last,
-              sample.acceleration.distanceSquared(to: previous.acceleration) > 0.2 * 0.2,
               sample.ts - (lastImpact ?? -.infinity) > 0.14 else { return nil }
-        let rotationSpike = sample.rotation.distanceSquared(to: previous.rotation) > 1
-        if !rotationSpike {
-            guard let earlier = history.dropLast().last,
-                  previous.rotation.distanceSquared(to: earlier.rotation) > 1 else { return nil }
-        }
+        let impact = TapImpact(sample, previous: previous, earlier: history.dropLast().last)
+        let limit = profile.tapSensitivity ?? .standard
+        guard impact.acceleration > limit.acceleration, impact.rotation > limit.rotation else { return nil }
         lastImpact = sample.ts
 
         if let firstTap, window.contains(sample.ts - firstTap) {
@@ -136,6 +140,24 @@ private struct RightEarTapDetector {
             firstTap = sample.ts
         }
         return nil
+    }
+
+    /// Light taps must stand out from motion both around and between the impacts.
+    private func hasDistinctPeaks(first: TimeInterval, second: TimeInterval, end: IMUSample) -> Bool {
+        let curve = TapImpact.curve(history + [end])
+        func peak(at time: TimeInterval) -> Double {
+            curve.filter { abs($0.time - time) < 0.045 }.map(\.strength).max() ?? 0
+        }
+        func median(from start: TimeInterval, to stop: TimeInterval) -> Double {
+            let values = curve.filter { $0.time >= start && $0.time <= stop }.map(\.strength).sorted()
+            return values.isEmpty ? .infinity : values[values.count / 2]
+        }
+        let weaker = min(peak(at: first), peak(at: second))
+        // Strength is the product of two changes. Compare with 6x the baseline
+        // and 2.5x the ring-down noise on the geometric-mean scale.
+        return weaker > 36 * median(from: first - 0.24, to: first - 0.035)
+            && weaker > 6.25 * median(from: first + 0.075, to: second - 0.035)
+            && weaker > 6.25 * median(from: second + 0.07, to: end.ts)
     }
 
     private func meanSquare(_ samples: ArraySlice<IMUSample>, of path: KeyPath<IMUSample, Vec3>) -> Double {
@@ -176,8 +198,7 @@ public final class HeadGestureDetector {
     }
 
     public func process(sample: IMUSample, allowTap: Bool, allowShake: Bool) -> HeadGestureEvent? {
-        if let previous, previous.sensorLocation != sample.sensorLocation ||
-            !(0.001...0.030).contains(sample.ts - previous.ts) {
+        if let previous, !sample.follows(previous) {
             // A gap invalidates a partial gesture, but cannot prove a shake ended.
             clearPendingGesture()
             self.previous = nil
@@ -186,7 +207,7 @@ public final class HeadGestureDetector {
         previous = sample
         guard sample.ts >= blockedUntil else { return nil }
         if allowTap {
-            if let interval = taps.process(sample, window: profile.tapWindow) {
+            if let interval = taps.process(sample, profile: profile) {
                 clearPendingGesture()
                 // Settling already takes ~220 ms. Allow a fresh baseline for pairs a second apart.
                 blockedUntil = sample.ts + 0.30

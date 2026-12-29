@@ -53,7 +53,7 @@ struct ActiveWorkoutView: View {
                     WorkoutProgress(state: state)
                     if !state.isCountdown || state.phase != .active {
                         if coordinator.motionSource == .right {
-                            Text("Double-tap right AirPod")
+                            Text("Lightly double-tap the right stem")
                                 .font(.footnote).foregroundStyle(.secondary)
                         } else if coordinator.motionSource == .left {
                             Text("Left AirPod active · Use the button below")

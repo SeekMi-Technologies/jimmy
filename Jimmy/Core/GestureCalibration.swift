@@ -30,6 +30,7 @@ public struct GestureCalibrationProfile: Codable, Sendable, Equatable {
     public var shakePeakThreshold: Double
     public var shakeMaxCrossAxis: Double
     public var tapInterval: TimeInterval?
+    var tapSensitivity: TapSensitivity?
 
     public static let defaultAirPods4 = GestureCalibrationProfile(
         calibratedAt: Date(timeIntervalSince1970: 0),
@@ -46,20 +47,95 @@ public struct GestureCalibrationProfile: Codable, Sendable, Equatable {
     }
 }
 
-/// Learn the user's rhythm without encouraging harder taps.
-struct TapCalibration {
-    private(set) var intervals: [TimeInterval] = []
+struct TapSensitivity: Codable, Equatable, Sendable {
+    let acceleration: Double
+    let rotation: Double
 
-    mutating func record(_ interval: TimeInterval, preserving profile: GestureCalibrationProfile) -> GestureCalibrationProfile? {
-        guard intervals.count < 2 else { return nil }
-        if let first = intervals.first, abs(first - interval) > 0.14 {
-            intervals.removeAll()
+    static let standard = TapSensitivity(acceleration: 0.10, rotation: 0.50)
+}
+
+/// Use the same two-frame rotation alignment when fitting and when listening live.
+struct TapImpact {
+    let time: TimeInterval
+    let acceleration: Double
+    let rotation: Double
+
+    init(_ sample: IMUSample, previous: IMUSample, earlier: IMUSample?) {
+        time = sample.ts
+        acceleration = sqrt(sample.acceleration.distanceSquared(to: previous.acceleration))
+        let leading = earlier.map { previous.rotation.distanceSquared(to: $0.rotation) } ?? 0
+        rotation = sqrt(max(leading, sample.rotation.distanceSquared(to: previous.rotation)))
+    }
+
+    var strength: Double { acceleration * rotation }
+
+    static func curve(_ samples: [IMUSample]) -> [TapImpact] {
+        samples.indices.dropFirst(2).compactMap { index in
+            let sample = samples[index]
+            let previous = samples[index - 1]
+            let earlier = samples[index - 2]
+            guard sample.follows(previous), previous.follows(earlier) else { return nil }
+            return TapImpact(sample, previous: previous, earlier: earlier)
         }
-        intervals.append(interval)
-        guard intervals.count == 2 else { return nil }
+    }
+}
+
+enum TapCalibration {
+    enum Failure: LocalizedError {
+        case source, incomplete, unclear
+
+        var errorDescription: String? {
+            switch self {
+            case .source: return "Motion switched ears. Wait for the right AirPod and try again."
+            case .incomplete: return "Wait for motion, then leave a moment before and after tapping."
+            case .unclear: return "Couldn’t isolate one pair. Hold still and try two light taps."
+            }
+        }
+    }
+
+    static func fit(_ samples: [IMUSample], preserving profile: GestureCalibrationProfile) throws -> GestureCalibrationProfile {
+        guard samples.count >= 30 else { throw Failure.incomplete }
+        guard samples.allSatisfy({ $0.sensorLocation == .right }) else { throw Failure.source }
+
+        let impacts = TapImpact.curve(samples)
+        guard impacts.count >= 25 else { throw Failure.incomplete }
+
+        // A single tap often occupies several frames. Pick peaks from separate impacts.
+        guard let strongest = impacts.max(by: { $0.strength < $1.strength }),
+              let other = impacts.filter({ (0.15...0.36).contains(abs($0.time - strongest.time)) })
+                .max(by: { $0.strength < $1.strength }) else { throw Failure.unclear }
+        let noise = impacts.filter { abs($0.time - strongest.time) > 0.10 && abs($0.time - other.time) > 0.10 }
+        guard noise.count >= 10 else { throw Failure.incomplete }
+        func threshold(_ key: KeyPath<TapImpact, Double>, ceiling: Double) throws -> Double {
+            let weakerPeak = min(strongest[keyPath: key], other[keyPath: key])
+            let medianNoise = noise.map { $0[keyPath: key] }.sorted()[noise.count / 2]
+            guard weakerPeak > 6 * medianNoise else { throw Failure.unclear }
+            // A hard calibration tap shouldn't force the user to keep tapping hard.
+            return max(5 * medianNoise, min(ceiling, 0.65 * weakerPeak))
+        }
+
         var fitted = profile
-        fitted.tapInterval = (intervals[0] + intervals[1]) / 2
+        fitted.tapSensitivity = try TapSensitivity(
+            acceleration: threshold(\.acceleration, ceiling: TapSensitivity.standard.acceleration),
+            rotation: threshold(\.rotation, ceiling: TapSensitivity.standard.rotation)
+        )
+        fitted.tapInterval = abs(strongest.time - other.time)
         fitted.calibratedAt = Date()
+
+        // Only save settings that reproduce the labeled pair through the workout path.
+        let detector = HeadGestureDetector(profile: fitted)
+        var matches = 0
+        for sample in samples {
+            switch detector.process(sample: sample, allowTap: true, allowShake: true) {
+            case .doubleTap:
+                let delay = sample.ts - max(strongest.time, other.time)
+                guard (0.12...0.32).contains(delay) else { throw Failure.unclear }
+                matches += 1
+            case .shake: throw Failure.unclear
+            case nil: break
+            }
+        }
+        guard matches == 1 else { throw Failure.unclear }
         return fitted
     }
 }

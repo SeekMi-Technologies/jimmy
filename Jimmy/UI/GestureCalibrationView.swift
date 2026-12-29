@@ -4,10 +4,22 @@ struct GestureCalibrationView: View {
     @Bindable var coordinator: WorkoutCoordinator
     @Environment(\.dismiss) private var dismiss
     @State private var detector = HeadGestureDetector()
-    @State private var calibration = TapCalibration()
-    @State private var learning = true
+    @State private var recorder = IMURecorder()
+    @State private var samples: [IMUSample] = []
+    @State private var recording = false
+    @State private var tapCount = 0
     @State private var feedback = ""
     @State private var saveError: String?
+
+    private var calibrated: Bool { coordinator.calibrationProfile.tapSensitivity != nil }
+
+    private var canRecord: Bool {
+        #if targetEnvironment(simulator)
+        true
+        #else
+        coordinator.motionSource == .right
+        #endif
+    }
 
     var body: some View {
         NavigationStack {
@@ -28,17 +40,20 @@ struct GestureCalibrationView: View {
                 }
                 Section {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text(learning ? "Double-tap the right AirPod" : "Calibrated · Live Test")
+                        Text(recording ? "Recording…" : calibrated ? "Calibrated · Live Test" : "Right AirPod")
                             .font(.title3.bold())
                             .accessibilityIdentifier("calibrationStepTitle")
-                        if learning {
-                            Text("Hold still and lightly tap the shell twice. Pause, then repeat once.")
-                            ProgressView(value: Double(calibration.intervals.count), total: 2)
-                            Text("\(calibration.intervals.count) of 2 pairs")
+                        if recording {
+                            Text("Hold still. Lightly tap the side of the right stem twice. Pause, then press Stop.")
+                            Text("\(samples.count) samples").monospacedDigit()
                                 .foregroundStyle(.secondary)
-                        } else if let interval = coordinator.calibrationProfile.tapInterval {
+                                .accessibilityIdentifier("sampleCount")
+                        } else if calibrated, let interval = coordinator.calibrationProfile.tapInterval {
                             Text("Tap spacing · \(Int((interval * 1000).rounded())) ms")
                                 .foregroundStyle(.secondary)
+                            Text("Lightly double-tap the right stem to test.")
+                        } else {
+                            Text("Light taps are enabled. To personalize, press Start, pause, then lightly tap the side of the right stem twice. Pause again and press Stop.")
                         }
                         if !feedback.isEmpty {
                             Text(feedback).font(.headline).foregroundStyle(.green)
@@ -47,11 +62,14 @@ struct GestureCalibrationView: View {
                         if let saveError { Text(saveError).foregroundStyle(.red) }
                     }
                     .padding(.vertical, 8)
-                    if !learning || !calibration.intervals.isEmpty {
-                        Button("Recalibrate") { configure(learning: true) }
+                    if recording {
+                        Button("Stop", role: .destructive, action: finish)
+                    } else {
+                        Button(calibrated ? "Recalibrate" : "Start", action: begin)
+                            .disabled(!canRecord)
                     }
                 } footer: {
-                    Text("Double-tap to start or finish a rep set. Timed sets finish automatically. Shake to skip only while Ready.")
+                    Text("Double-tap to start any set or finish a rep set. Timed sets finish automatically. Shake to skip only while Ready.")
                 }
                 #if targetEnvironment(simulator)
                 Section("Simulate") {
@@ -64,49 +82,64 @@ struct GestureCalibrationView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                    Button("Done") { dismiss() }.disabled(recording)
                 }
             }
             .onAppear {
-                configure(learning: coordinator.calibrationProfile.tapInterval == nil)
+                detector.profile = coordinator.calibrationProfile
                 coordinator.onCalibrationSample = ingest
                 coordinator.startCalibrationStreaming()
             }
-            .onDisappear { coordinator.stopCalibrationStreaming() }
+            .onDisappear {
+                if recording { _ = recorder.stopSession() }
+                coordinator.stopCalibrationStreaming()
+            }
+            .interactiveDismissDisabled(recording)
         }
     }
 
-    private func configure(learning: Bool) {
-        self.learning = learning
-        calibration = TapCalibration()
-        saveError = nil
+    private func begin() {
         feedback = ""
-        var profile = coordinator.calibrationProfile
-        if learning { profile.tapInterval = nil }
-        detector.profile = profile
+        saveError = nil
+        samples.removeAll()
+        detector.reset()
+        do {
+            _ = try recorder.startSession(tag: "tap_calibration")
+            recording = true
+        } catch {
+            saveError = error.localizedDescription
+        }
+    }
+
+    private func finish() {
+        recording = false
+        let files = recorder.stopSession()
+        do {
+            let profile = try TapCalibration.fit(samples, preserving: coordinator.calibrationProfile)
+            try coordinator.saveCalibrationProfile(profile)
+            detector.profile = profile
+            tapCount = 0
+            feedback = "Saved"
+            saveError = files?.writeErrorMessage
+        } catch {
+            saveError = error.localizedDescription
+        }
     }
 
     private func ingest(_ sample: IMUSample) {
-        guard let event = detector.process(sample: sample, allowTap: true, allowShake: !learning) else { return }
+        if recording {
+            recorder.append(sample)
+            samples.append(sample)
+            if samples.count >= 600 { finish() }
+            return
+        }
+        guard let event = detector.process(sample: sample, allowTap: true, allowShake: true) else { return }
         switch event {
         case .shake:
             feedback = "Shake detected"
-        case .doubleTap(let interval):
-            feedback = "Double tap detected"
-            guard learning else { return }
-            guard let profile = calibration.record(interval, preserving: coordinator.calibrationProfile) else {
-                feedback = "One more pair"
-                return
-            }
-            do {
-                try coordinator.saveCalibrationProfile(profile)
-                configure(learning: false)
-                feedback = "Saved"
-            } catch {
-                saveError = error.localizedDescription
-                feedback = ""
-                calibration = TapCalibration()
-            }
+        case .doubleTap:
+            tapCount += 1
+            feedback = "Double taps · \(tapCount)"
         }
     }
 }
