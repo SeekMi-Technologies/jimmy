@@ -160,8 +160,41 @@ public struct ExerciseBlock: Identifiable, Codable, Sendable, Equatable {
     }
 }
 
+/// Plans follow a calendar day wherever the user trains. Session timestamps stay absolute.
+struct ScheduledDay: Codable, Equatable, Sendable {
+    private let components: DateComponents
+
+    init(_ date: Date, calendar: Calendar = Calendar(identifier: .gregorian)) {
+        components = calendar.dateComponents([.year, .month, .day], from: date)
+    }
+
+    func date(in calendar: Calendar = Calendar(identifier: .gregorian)) -> Date? {
+        calendar.date(from: components)
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let components = try? container.decode(DateComponents.self) {
+            self.components = components
+        } else {
+            // Early journal builds saved local midnight as an absolute date.
+            let legacy = try container.decode(Date.self)
+            self.components = ScheduledDay(legacy).components
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(components)
+    }
+}
+
 public struct WorkoutPlan: Identifiable, Codable, Sendable, Equatable {
-    public var scheduledFor: Date?
+    private var scheduledFor: ScheduledDay?
+    public var scheduledDate: Date? {
+        get { scheduledFor?.date() }
+        set { scheduledFor = newValue.map { ScheduledDay($0) } }
+    }
     public let id: UUID
     public var name: String
     public var blocks: [ExerciseBlock]

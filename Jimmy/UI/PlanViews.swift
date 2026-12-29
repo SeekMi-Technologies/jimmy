@@ -16,7 +16,7 @@ struct PlanListView: View {
                             Text(plan.name).font(.headline)
                             Text(plan.blocks.map(\.exerciseName).joined(separator: " · "))
                                 .font(.subheadline).foregroundStyle(.secondary)
-                            if let date = plan.scheduledFor {
+                            if let date = plan.scheduledDate {
                                 Text(date, style: .date).font(.caption).foregroundStyle(.secondary)
                             }
                         }

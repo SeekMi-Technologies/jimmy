@@ -418,10 +418,10 @@ final class WorkoutStateMachineFormalVerifierTests: XCTestCase {
             try? FileManager.default.removeItem(at: directory)
         }
         var plan = WorkoutPlan.homeTest
-        plan.scheduledFor = Date()
+        plan.scheduledDate = Date()
         coordinator.savePlan(plan)
         var future = WorkoutPlan.dormTest
-        future.scheduledFor = Calendar.current.date(byAdding: .day, value: 1, to: Date())
+        future.scheduledDate = Calendar.current.date(byAdding: .day, value: 1, to: Date())
         coordinator.savePlan(future)
         _ = try await AdvanceWorkoutIntent().perform()
         XCTAssertEqual(coordinator.activePlanName, plan.name)
@@ -704,6 +704,19 @@ final class WorkoutStateMachineFormalVerifierTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertEqual(try store.loadSessions().first?.healthStatus, .verified)
         XCTAssertEqual(session.saveCalls, 2)
+    }
+
+    @MainActor
+    func testScheduledDaySurvivesTravelAndPersistence() throws {
+        var tokyo = Calendar(identifier: .gregorian)
+        tokyo.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
+        var losAngeles = Calendar(identifier: .gregorian)
+        losAngeles.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        let day = DateComponents(year: 2026, month: 12, day: 28)
+        let start = try XCTUnwrap(tokyo.date(from: day))
+        let data = try JSONEncoder().encode(ScheduledDay(start, calendar: tokyo))
+        let saved = try JSONDecoder().decode(ScheduledDay.self, from: data)
+        XCTAssertEqual(saved.date(in: losAngeles), losAngeles.date(from: day))
     }
 
     @MainActor

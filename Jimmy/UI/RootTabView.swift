@@ -31,7 +31,7 @@ struct RootTabView: View {
 
     private var plans: [WorkoutPlan] {
         coordinator.plans.filter { plan in
-            guard let date = plan.scheduledFor else { return false }
+            guard let date = plan.scheduledDate else { return false }
             return calendar.isDate(day, inSameDayAs: date)
         }
     }
@@ -49,7 +49,7 @@ struct RootTabView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     TrainingCalendar(day: $day, expanded: $expanded, history: coordinator.history,
-                                     scheduled: coordinator.plans.compactMap(\.scheduledFor))
+                                     scheduled: coordinator.plans.compactMap(\.scheduledDate))
                         .padding(.horizontal, -16)
                     Text(isToday ? "Today" : day.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
                         .font(.system(size: 32, weight: .bold))
@@ -117,7 +117,7 @@ struct RootTabView: View {
         .sheet(item: $draft) { plan in
             PlanEditorView(catalog: coordinator.catalog, existingPlan: plan.blocks.isEmpty ? nil : plan) { saved in
                 var scheduled = saved
-                scheduled.scheduledFor = calendar.startOfDay(for: day)
+                scheduled.scheduledDate = calendar.startOfDay(for: day)
                 coordinator.savePlan(scheduled)
                 activePlanID = saved.id
             }
