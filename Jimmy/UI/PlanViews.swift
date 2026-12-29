@@ -176,6 +176,8 @@ private struct BlockConfigSheet: View {
     @State private var loadText: String = ""
     @State private var hasLoadedInitialLoad = false
 
+    private var invalidWeight: Bool { SetLog.parseWeight(loadText) == nil }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -237,6 +239,10 @@ private struct BlockConfigSheet: View {
                                 block.loadKg = value > 0 ? value : nil
                             }
                     }
+                    if invalidWeight {
+                        Text("Enter a weight in kg or clear the field for bodyweight.")
+                            .font(.footnote)
+                    }
 
                     Stepper("Rest: \(block.restSeconds)s", value: $block.restSeconds, in: 0...300, step: 15)
                         .onChange(of: block.restSeconds) { _, newVal in
@@ -249,7 +255,7 @@ private struct BlockConfigSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
-                        .disabled(SetLog.parseWeight(loadText) == nil)
+                        .disabled(invalidWeight)
                 }
             }
             .onAppear {
@@ -259,6 +265,7 @@ private struct BlockConfigSheet: View {
                 hasLoadedInitialLoad = true
             }
         }
+        .interactiveDismissDisabled(invalidWeight)
         .presentationDetents([.medium])
     }
 }

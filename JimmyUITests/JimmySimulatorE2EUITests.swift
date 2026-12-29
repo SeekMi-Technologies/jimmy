@@ -125,6 +125,39 @@ final class JimmySimulatorE2EUITests: XCTestCase {
         app.terminate()
     }
 
+    func testInvalidWeightBlocksSwipeUntilCorrected() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--uitesting-reset"]
+        app.launch()
+        app.buttons["More"].tap()
+        app.buttons["Home Test"].tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Push-Up")).firstMatch.tap()
+
+        let weight = app.textFields["Bodyweight"]
+        XCTAssertTrue(weight.waitForExistence(timeout: 3))
+        weight.tap()
+        weight.typeText("2..")
+        let bar = app.navigationBars["Configure Set"]
+        func dragSheetDown() {
+            let start = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95))
+            start.press(forDuration: 0.1, thenDragTo: bottom)
+        }
+        XCTAssertFalse(bar.buttons["Done"].isEnabled)
+        dragSheetDown()
+        // The first drag can just collapse the keyboard-expanded sheet.
+        dragSheetDown()
+        XCTAssertTrue(bar.exists)
+
+        weight.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5)).tap()
+        weight.typeText(XCUIKeyboardKey.delete.rawValue + "5")
+        XCTAssertEqual(weight.value as? String, "2.5")
+        XCTAssertTrue(bar.buttons["Done"].isEnabled)
+        dragSheetDown()
+        if bar.exists { dragSheetDown() }
+        XCTAssertTrue(bar.waitForNonExistence(timeout: 3))
+    }
+
     func testCopyPlanToAnotherDayKeepsOriginalAfterRelaunch() {
         let app = XCUIApplication()
         app.launchArguments = ["--uitesting-reset"]
