@@ -1,0 +1,77 @@
+name: Jimmy
+options:
+  bundleIdPrefix: com.seekmi
+  deploymentTarget:
+    iOS: "26.0"
+  xcodeVersion: "26.0"
+  generateEmptyDirectories: true
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+    SUPPORTED_PLATFORMS: "iphoneos iphonesimulator"
+    TARGETED_DEVICE_FAMILY: "1"
+
+targets:
+  Jimmy:
+    type: application
+    platform: iOS
+    sources:
+      - path: Jimmy
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.seekmi.jimmy
+        PRODUCT_NAME: Jimmy
+        INFOPLIST_FILE: Jimmy/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_STRICT_CONCURRENCY: complete
+    dependencies:
+      - target: JimmyLiveActivity
+        embed: true
+
+  JimmyLiveActivity:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: JimmyLiveActivity
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.seekmi.jimmy.liveactivity
+        PRODUCT_NAME: JimmyLiveActivity
+        INFOPLIST_FILE: JimmyLiveActivity/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        SKIP_INSTALL: YES
+        SWIFT_STRICT_CONCURRENCY: complete
+
+  JimmyTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: JimmyTests
+    dependencies:
+      - target: Jimmy
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.seekmi.jimmy.tests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_STRICT_CONCURRENCY: complete
+
+schemes:
+  Jimmy:
+    build:
+      targets:
+        Jimmy: all
+        JimmyLiveActivity: all
+        JimmyTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - JimmyTests
