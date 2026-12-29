@@ -25,7 +25,8 @@ public final class WorkoutCoordinator {
 
     public private(set) var version = UUID()
     private var inputBoundary: TimeInterval = 0
-    private(set) var acceptsNod = false
+    private var restPrompted = false
+    var acceptsNod: Bool { restPrompted && (snapshot.phase == .ready || snapshot.phase == .rest) }
     private(set) var shakeUntil: TimeInterval?
 
     public private(set) var plans: [WorkoutPlan] = []
@@ -315,7 +316,7 @@ public final class WorkoutCoordinator {
         }
         _ = stateMachine.startWorkout(blocks: [], now: Date())
         currentSessionStartedAt = nil
-        acceptsNod = false
+        restPrompted = false
         shakeUntil = nil
         activePlanName = ""
         snapshot = stateMachine.snapshot()
@@ -541,8 +542,7 @@ public final class WorkoutCoordinator {
             return
         }
         let uptime = ProcessInfo.processInfo.systemUptime
-        guard acceptsNod, snapshot.phase == .ready || snapshot.phase == .rest,
-              uptime - sample.ts < 0.5 else { return }
+        guard acceptsNod, uptime - sample.ts < 0.5 else { return }
         let allowShake = shakeUntil.map { max(sample.ts, uptime) <= $0 } ?? false
         switch gestureDetector.restAnswer(sample, allowShake: allowShake) {
         case .start:
@@ -607,9 +607,11 @@ public final class WorkoutCoordinator {
         snapshot = stateMachine.snapshot(now: now)
         version = UUID()
         inputBoundary = ProcessInfo.processInfo.systemUptime
-        acceptsNod = acceptsNod && snapshot.phase == .rest && events.contains {
-            if case .restExtended = $0 { return true }
-            return false
+        switch events.first {
+        case .paused, .resumed, .restExtended:
+            break // Preserve the prompt across pauses and extensions, never a partial gesture.
+        default:
+            restPrompted = false
         }
         shakeUntil = nil
         gestureDetector.reset()
@@ -675,7 +677,7 @@ public final class WorkoutCoordinator {
                 if snapshot.isExtraRestActive {
                     voiceEngine.speak("\(nextStep.exerciseName), ready?")
                     inputBoundary = ProcessInfo.processInfo.systemUptime
-                    acceptsNod = true
+                    restPrompted = true
                     shakeUntil = inputBoundary + 6
                 } else {
                     voiceEngine.speak(nextStep.exerciseName)
