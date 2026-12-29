@@ -4,7 +4,7 @@ import Foundation
 public enum MockGestureScript: String, CaseIterable, Sendable {
     case still = "Hold Still (2s)"
     case nod = "Single Nod"
-    case doubleNod = "Double Nod (Yes)"
+    case doubleTap = "Double Tap"
     case shake = "Shake (No)"
     case musicVibe = "Music Vibe (Bob)"
 }
@@ -162,7 +162,8 @@ public final class HeadphoneMotionEngine: NSObject {
                     ay: frame.ay,
                     az: frame.az,
                     label: meta.label,
-                    setIndex: meta.setIndex
+                    setIndex: meta.setIndex,
+                    sensorLocation: frame.sensorLocation ?? .unknown
                 )
                 self.recordRateAndEmit(labeled)
                 try? await Task.sleep(for: .milliseconds(20))
@@ -192,7 +193,13 @@ public final class HeadphoneMotionEngine: NSObject {
         var result: [IMUSample] = []
         var ts = startTs
 
-        func appendSamples(count: Int, rxAt: (Int) -> Double = { _ in 0 }, rzAt: (Int) -> Double = { _ in 0 }, tag: String) {
+        func appendSamples(
+            count: Int,
+            axAt: (Int) -> Double = { _ in 0 },
+            rxAt: (Int) -> Double = { _ in 0 },
+            rzAt: (Int) -> Double = { _ in 0 },
+            tag: String
+        ) {
             for i in 0..<count {
                 let rx = rxAt(i)
                 let rz = rzAt(i)
@@ -208,11 +215,12 @@ public final class HeadphoneMotionEngine: NSObject {
                         gx: 0,
                         gy: -1.0,
                         gz: 0,
-                        ax: 0,
+                        ax: axAt(i),
                         ay: 0,
                         az: 0,
                         label: label ?? tag,
-                        setIndex: setIndex
+                        setIndex: setIndex,
+                        sensorLocation: .right
                     )
                 )
                 ts += dt
@@ -242,12 +250,13 @@ public final class HeadphoneMotionEngine: NSObject {
             appendSamples(count: 8, tag: "nod")
             appendNodPulse(tag: "nod")
             appendSamples(count: 24, tag: "nod")
-        case .doubleNod:
-            appendSamples(count: 6, tag: "double_nod")
-            appendNodPulse(tag: "double_nod")
-            appendSamples(count: 5, tag: "double_nod")
-            appendNodPulse(tag: "double_nod")
-            appendSamples(count: 16, tag: "double_nod")
+        case .doubleTap:
+            appendSamples(
+                count: 50,
+                axAt: { $0 == 14 || $0 == 25 ? 0.55 : 0 },
+                rzAt: { $0 == 14 || $0 == 25 ? 1.8 : 0 },
+                tag: "double_tap"
+            )
         case .shake:
             appendSamples(count: 8, tag: "shake")
             appendShakePulse(tag: "shake")

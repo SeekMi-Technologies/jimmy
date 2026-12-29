@@ -51,6 +51,15 @@ struct ActiveWorkoutView: View {
                     default: EmptyView()
                     }
                     WorkoutProgress(state: state)
+                    if !state.isCountdown || state.phase != .active {
+                        if coordinator.motionSource == .right {
+                            Text("Double-tap right AirPod")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        } else if coordinator.motionSource == .left {
+                            Text("Left AirPod active · Use the button below")
+                                .font(.footnote).foregroundStyle(.orange)
+                        }
+                    }
                 }
                 Spacer()
                 if let action = state.phase.primaryAction {

@@ -71,236 +71,147 @@ public struct IMUSample: Codable, Sendable, Equatable {
 }
 
 public enum HeadGestureEvent: Equatable, Sendable {
-    case nod
+    case doubleTap(interval: TimeInterval)
     case shake
 }
 
-public struct HeadGestureConfig: Sendable, Equatable {
-    /// Minimum pitch angular velocity (rad/s) for a deliberate nod (calibrated on AirPods 4 @ 50Hz).
-    public var nodPeakThreshold: Double = 1.35
-    /// Maximum cross-axis yaw/roll velocity (rad/s) during a gentle nod pulse.
-    public var nodMaxCrossAxis: Double = 1.2
-    /// Biphasic reversal window for a single nod pulse (down then up, or up then down) in seconds.
-    public var nodReversalWindow: Double = 0.55
-    /// Minimum interval between the two pulses of a double nod (blocks single-nod overshoot bounce).
-    public var doubleNodMinInterval: Double = 0.18
-    /// Maximum interval between the two pulses of a double nod (blocks spaced exercise reps).
-    public var doubleNodMaxInterval: Double = 0.95
-    /// Minimum yaw (`rz`) angular velocity (rad/s) for a crisp left-right shake pulse (AirPods 4).
-    public var shakePeakThreshold: Double = 2.2
-    /// Maximum cross-axis pitch (`rx`) velocity (rad/s) during a gentle shake pulse.
-    public var shakeMaxCrossAxis: Double = 1.6
-    /// Reversal window for left-right shake in seconds.
-    public var shakeReversalWindow: Double = 0.55
-    /// Yaw must settle across several samples to distinguish rest from a direction change.
-    public var shakeQuietDuration: TimeInterval = 0.10
-
-    public init() {}
+private extension IMUSample {
+    var rotation: Vec3 { Vec3(x: rx, y: ry, z: rz) }
+    var acceleration: Vec3 { Vec3(x: ax, y: ay, z: az) }
 }
 
-/// Detects two simple, universal AirPods head gestures:
-/// - `.nod` (Yes / Advance): unified deliberate Double Nod (two crisp biphasic nod pulses within ~0.95s).
-/// - `.shake` (Skip): crisp left-right reversal along the personal shake axis.
-public final class HeadGestureDetector: @unchecked Sendable {
-    public var config: HeadGestureConfig
+/// Detect local impacts on the streaming right AirPod, independently of head orientation.
+private struct RightEarTapDetector {
+    private var history: [IMUSample] = []
+    private var lastImpact: TimeInterval?
+    private var firstTap: TimeInterval?
+    private var pending: (second: TimeInterval, interval: TimeInterval)?
+
+    mutating func process(_ sample: IMUSample, window: ClosedRange<TimeInterval>) -> TimeInterval? {
+        guard sample.sensorLocation == .right else { return nil }
+        defer {
+            history.append(sample)
+            if history.count > 40 { history.removeFirst() }
+        }
+        // At 50 Hz check eight samples after the initial 80 ms of ring-down.
+        // Removing or reseating the bud tends to produce sustained rotation here.
+        if let pending {
+            guard sample.ts - pending.second >= 0.215 else { return nil }
+            self.pending = nil
+            let tail = (history.suffix(7) + [sample])[...]
+            guard let first = tail.first, first.ts - pending.second >= 0.07,
+                  meanSquare(tail, of: \.rotation) < 2 * 2 else { return nil }
+            return pending.interval
+        }
+
+        guard let previous = history.last,
+              sample.acceleration.distanceSquared(to: previous.acceleration) > 0.2 * 0.2,
+              sample.rotation.distanceSquared(to: previous.rotation) > 1,
+              sample.ts - (lastImpact ?? -.infinity) > 0.14 else { return nil }
+        lastImpact = sample.ts
+
+        if let firstTap, window.contains(sample.ts - firstTap) {
+            let between = history.drop { $0.ts - firstTap < 0.075 }
+            if between.count >= 3, meanSquare(between, of: \.acceleration) < 0.15 * 0.15 {
+                pending = (sample.ts, sample.ts - firstTap)
+                self.firstTap = nil
+                return nil
+            }
+        }
+        // Rotation can precede the acceleration spike by one frame.
+        let baseline = history.dropLast().suffix(10)
+        firstTap = nil
+        if baseline.count == 10,
+           meanSquare(baseline, of: \.acceleration) < 0.12 * 0.12,
+           meanSquare(baseline, of: \.rotation) < 0.8 * 0.8 {
+            firstTap = sample.ts
+        }
+        return nil
+    }
+
+    private func meanSquare(_ samples: ArraySlice<IMUSample>, of path: KeyPath<IMUSample, Vec3>) -> Double {
+        samples.reduce(0) { $0 + $1[keyPath: path].magnitudeSquared } / Double(samples.count)
+    }
+}
+
+public final class HeadGestureDetector {
     public var profile: GestureCalibrationProfile {
-        didSet {
-            config.nodPeakThreshold = profile.nodPeakThreshold
-            config.shakePeakThreshold = profile.shakePeakThreshold
-            config.nodMaxCrossAxis = profile.nodMaxCrossAxis
-            config.shakeMaxCrossAxis = profile.shakeMaxCrossAxis
-        }
+        didSet { reset() }
     }
 
-    private var nodPhaseSign: Int = 0
-    private var nodPhaseStartTs: Double = -10
-    private var nodPulseTailSign: Int = 0
-    private var firstNodPulseTs: Double = -10
-    private var shakePhaseSign: Int = 0
-    private var shakePhaseStartTs: Double = -10
+    private var taps = RightEarTapDetector()
+    private var previous: IMUSample?
+    private var blockedUntil: TimeInterval = -.infinity
+    private var shakeStart: (time: TimeInterval, velocity: Double)?
+    private var waitingForRelease = false
+    private var quietSince: TimeInterval?
 
-    private enum Release {
-        case free
-        case nod
-        case shake(quietSince: TimeInterval?)
-    }
-
-    private var release: Release = .free
-
-    public init(
-        config: HeadGestureConfig = HeadGestureConfig(),
-        profile: GestureCalibrationProfile = .defaultAirPods4
-    ) {
-        self.config = config
+    public init(profile: GestureCalibrationProfile = .defaultAirPods4) {
         self.profile = profile
-        if profile.isPersonalized {
-            self.config.nodPeakThreshold = profile.nodPeakThreshold
-            self.config.shakePeakThreshold = profile.shakePeakThreshold
-            self.config.nodMaxCrossAxis = profile.nodMaxCrossAxis
-            self.config.shakeMaxCrossAxis = profile.shakeMaxCrossAxis
-        }
-    }
-
-    private func clearPendingNod() {
-        nodPhaseSign = 0
-        nodPhaseStartTs = -10
-        nodPulseTailSign = 0
-        firstNodPulseTs = -10
     }
 
     public func reset() {
-        release = .free
+        previous = nil
+        blockedUntil = -.infinity
+        waitingForRelease = false
         clearPendingGesture()
     }
 
     public func clearPendingGesture(at boundary: IMUSample? = nil) {
-        clearPendingNod()
-        shakePhaseSign = 0
-        guard let boundary else { return }
-        let projected = profile.project(sample: boundary)
-        if abs(projected.shake) >= config.shakePeakThreshold * 0.45 {
-            release = .shake(quietSince: nil)
-        } else if abs(projected.nod) >= config.nodPeakThreshold * 0.45 {
-            release = .nod
+        taps = RightEarTapDetector()
+        shakeStart = nil
+        quietSince = nil
+        if let boundary, abs(boundary.rotation.dot(profile.shakeAxis)) >= profile.shakePeakThreshold * 0.45 {
+            waitingForRelease = true
         }
     }
 
-    private func updateRelease(_ sample: IMUSample) {
-        switch release {
-        case .free: break
-        case .nod:
-            let projected = profile.project(sample: sample)
-            if abs(projected.nod) < config.nodPeakThreshold * 0.45 &&
-                abs(projected.shake) < config.shakePeakThreshold * 0.45 {
-                release = .free
+    public func process(sample: IMUSample, allowTap: Bool, allowShake: Bool) -> HeadGestureEvent? {
+        if let previous, previous.sensorLocation != sample.sensorLocation ||
+            !(0.001...0.030).contains(sample.ts - previous.ts) {
+            reset()
+        }
+        let prior = previous
+        previous = sample
+        guard sample.ts >= blockedUntil else { return nil }
+        if allowTap {
+            if let interval = taps.process(sample, window: profile.tapWindow) {
+                clearPendingGesture()
+                blockedUntil = sample.ts + 0.4
+                return .doubleTap(interval: interval)
             }
-        case .shake(let quietSince):
-            if abs(profile.project(sample: sample).shake) >= config.shakePeakThreshold * 0.20 {
-                release = .shake(quietSince: nil)
+        } else {
+            taps = RightEarTapDetector()
+        }
+
+        let yaw = sample.rotation.dot(profile.shakeAxis)
+        if waitingForRelease {
+            if abs(yaw) >= profile.shakePeakThreshold * 0.20 {
+                quietSince = nil
             } else if let quietSince {
-                if sample.ts - quietSince >= config.shakeQuietDuration { release = .free }
+                if sample.ts - quietSince >= 0.10 { waitingForRelease = false }
             } else {
-                release = .shake(quietSince: sample.ts)
-            }
-        }
-    }
-
-    public func process(
-        sample: IMUSample,
-        allowNod: Bool,
-        allowShake: Bool
-    ) -> HeadGestureEvent? {
-        let ts = sample.ts
-
-        updateRelease(sample)
-        if case .nod = release { return nil }
-        if allowShake, case .free = release {
-            if let shakeEvent = detectShake(sample: sample) {
-                release = .shake(quietSince: nil)
-                clearPendingNod()
-                return shakeEvent
-            }
-        } else {
-            shakePhaseSign = 0
-        }
-
-        // 2. Unified Double Nod (two biphasic nod pulses within [doubleNodMinInterval, doubleNodMaxInterval]).
-        if allowNod {
-            if firstNodPulseTs > -9 && (ts - firstNodPulseTs) > config.doubleNodMaxInterval {
-                firstNodPulseTs = -10
-            }
-            if detectNodPulse(sample: sample) {
-                let elapsed = ts - firstNodPulseTs
-                if firstNodPulseTs > -9 &&
-                    elapsed >= config.doubleNodMinInterval &&
-                    elapsed <= config.doubleNodMaxInterval {
-                    firstNodPulseTs = -10
-                    release = .nod
-                    shakePhaseSign = 0
-                    return .nod
-                } else {
-                    firstNodPulseTs = ts
-                }
-            }
-        } else {
-            clearPendingNod()
-        }
-
-        return nil
-    }
-
-    private func detectNodPulse(sample: IMUSample) -> Bool {
-        let ts = sample.ts
-        let proj = profile.project(sample: sample)
-        let rx = proj.nod
-        let crossAxis = max(abs(proj.shake), proj.residual)
-
-        // Release tail guard once velocity drops below 45% of threshold or reverses direction.
-        if nodPulseTailSign != 0 {
-            let stillInTail = (nodPulseTailSign > 0 && rx > config.nodPeakThreshold * 0.45) ||
-                (nodPulseTailSign < 0 && rx < -config.nodPeakThreshold * 0.45)
-            if stillInTail {
-                return false
-            }
-            nodPulseTailSign = 0
-        }
-
-        if crossAxis > max(config.nodMaxCrossAxis, abs(rx) * 0.60) {
-            nodPhaseSign = 0
-            return false
-        }
-
-        if nodPhaseSign != 0 && (ts - nodPhaseStartTs) > config.nodReversalWindow {
-            nodPhaseSign = 0
-        }
-
-        if nodPhaseSign == 0 {
-            if abs(rx) >= config.nodPeakThreshold {
-                nodPhaseSign = rx > 0 ? 1 : -1
-                nodPhaseStartTs = ts
-            }
-            return false
-        } else {
-            let oppositeThreshold = config.nodPeakThreshold * 0.65
-            if (nodPhaseSign == -1 && rx >= oppositeThreshold) ||
-               (nodPhaseSign == 1 && rx <= -oppositeThreshold) {
-                nodPulseTailSign = rx > 0 ? 1 : -1
-                nodPhaseSign = 0
-                return true
-            }
-            return false
-        }
-    }
-
-    private func detectShake(sample: IMUSample) -> HeadGestureEvent? {
-        let ts = sample.ts
-        let proj = profile.project(sample: sample)
-        let rz = proj.shake
-        let absRx = abs(proj.nod)
-
-        if absRx > max(config.shakeMaxCrossAxis, abs(rz) * 0.55) {
-            shakePhaseSign = 0
-            return nil
-        }
-
-        if shakePhaseSign != 0 && (ts - shakePhaseStartTs) > config.shakeReversalWindow {
-            shakePhaseSign = 0
-        }
-
-        if shakePhaseSign == 0 {
-            if abs(rz) >= config.shakePeakThreshold {
-                shakePhaseSign = rz > 0 ? 1 : -1
-                shakePhaseStartTs = ts
+                quietSince = sample.ts
             }
             return nil
-        } else {
-            let oppositeThreshold = config.shakePeakThreshold * 0.72
-            if (shakePhaseSign == 1 && rz <= -oppositeThreshold) ||
-               (shakePhaseSign == -1 && rz >= oppositeThreshold) {
-                shakePhaseSign = 0
+        }
+        guard allowShake, abs(sample.rotation.dot(profile.nodAxis)) <= max(profile.shakeMaxCrossAxis, abs(yaw) * 0.55) else {
+            shakeStart = nil
+            return nil
+        }
+        // An isolated impact can have a large yaw component. Require sustained motion
+        // before accepting the reversal as a skip.
+        if let start = shakeStart, sample.ts - start.time <= 0.55 {
+            if yaw * start.velocity < 0, abs(yaw) >= profile.shakePeakThreshold * 0.72 {
+                clearPendingGesture()
+                waitingForRelease = true
                 return .shake
             }
-            return nil
+        } else if let prior, abs(yaw) >= profile.shakePeakThreshold,
+                  yaw * prior.rotation.dot(profile.shakeAxis) > 0,
+                  abs(prior.rotation.dot(profile.shakeAxis)) > profile.shakePeakThreshold * 0.45 {
+            shakeStart = (sample.ts, yaw)
         }
+        return nil
     }
 }

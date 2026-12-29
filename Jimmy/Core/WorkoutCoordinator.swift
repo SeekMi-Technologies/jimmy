@@ -29,6 +29,7 @@ public final class WorkoutCoordinator {
     public private(set) var plans: [WorkoutPlan] = []
     public private(set) var history: [WorkoutSessionSummary] = []
     public private(set) var calibrationProfile: GestureCalibrationProfile = .defaultAirPods4
+    public private(set) var motionSource: IMUSample.SensorLocation = .unknown
     public var onCalibrationSample: ((IMUSample) -> Void)?
 
     public private(set) var activePlanName: String = ""
@@ -105,21 +106,11 @@ public final class WorkoutCoordinator {
         }
     }
 
-    public func saveCalibrationProfile(_ profile: GestureCalibrationProfile) {
+    public func saveCalibrationProfile(_ profile: GestureCalibrationProfile) throws {
+        try calibrationStore.save(profile)
         calibrationProfile = profile
         gestureDetector.profile = profile
-        do {
-            try calibrationStore.save(profile)
-            appendLog(
-                String(
-                    format: "Saved gesture calibration (nod >= %.2f, shake >= %.2f rad/s)",
-                    profile.nodPeakThreshold,
-                    profile.shakePeakThreshold
-                )
-            )
-        } catch {
-            appendLog("Failed to save calibration: \(error.localizedDescription)")
-        }
+        appendLog("Saved right AirPod tap calibration")
     }
 
     public func resetCalibrationProfile() {
@@ -134,6 +125,7 @@ public final class WorkoutCoordinator {
     }
 
     public func startCalibrationStreaming() {
+        motionSource = .unknown
         if !motionEngine.isStreaming {
             motionEngine.start()
         }
@@ -281,6 +273,8 @@ public final class WorkoutCoordinator {
             _ = stopIMURecording()
         }
 
+        onCalibrationSample = nil
+        motionSource = .unknown
         activePlanName = name
         currentSessionStartedAt = Date()
         timeline = nil
@@ -494,6 +488,8 @@ public final class WorkoutCoordinator {
         motionEngine.onConnectionChanged = { [weak self] connected in
             guard let self else { return }
             if !connected {
+                self.motionSource = .unknown
+                self.gestureDetector.reset()
                 self.handlePause(reason: .headphonesRemoved, source: "AirPodsMotion")
             } else {
                 self.promptResumeIfPaused()
@@ -516,6 +512,8 @@ public final class WorkoutCoordinator {
             imuRecorder.append(sample)
             recordedSampleCount += 1
         }
+        let source = sample.sensorLocation ?? .unknown
+        if motionSource != source { motionSource = source }
         if let onCalibrationSample {
             latestSample = sample
             onCalibrationSample(sample)
@@ -532,15 +530,16 @@ public final class WorkoutCoordinator {
             return
         }
         let phase = snapshot.phase
+        let timedSet = phase == .active && snapshot.currentStep?.kind == .timed
         guard let gesture = gestureDetector.process(
-            sample: sample, allowNod: phase.primaryAction != nil, allowShake: phase == .ready
+            sample: sample, allowTap: phase.primaryAction != nil && !timedSet, allowShake: phase == .ready
         ) else { return }
 
         let action: WorkoutAction
         switch gesture {
-        case .nod:
-            guard let nodAction = phase.primaryAction else { return }
-            action = nodAction
+        case .doubleTap:
+            guard let primary = phase.primaryAction else { return }
+            action = primary
         case .shake:
             action = .skipSet
         }

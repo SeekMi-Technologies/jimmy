@@ -69,6 +69,9 @@ struct PlanListView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 12) {
                         Menu {
+                            Button("Dorm Test", systemImage: "figure.jumprope") {
+                                onStartPlan(.dormTest)
+                            }
                             Button("Home Test", systemImage: "house") {
                                 onStartPlan(.homeTest)
                             }
@@ -109,6 +112,17 @@ struct PlanListView: View {
 }
 
 extension WorkoutPlan {
+    static var dormTest: WorkoutPlan {
+        WorkoutPlan(name: "Dorm Test", blocks: [
+            ExerciseBlock(exerciseName: "Hops in Place", imuLabel: "hops_in_place", sets: 1,
+                          kind: .timed, targetDuration: 30, restSeconds: 0),
+            ExerciseBlock(exerciseName: "Push-Up", imuLabel: "push_up", sets: 1,
+                          kind: .reps, targetReps: 20, restSeconds: 0),
+            ExerciseBlock(exerciseName: "Bodyweight Squat", imuLabel: "squat", sets: 1,
+                          kind: .reps, targetReps: 20, restSeconds: 0)
+        ])
+    }
+
     static var homeTest: WorkoutPlan {
         WorkoutPlan(name: "Home Test", blocks: [
             ExerciseBlock(exerciseName: "Push-Up", imuLabel: "push_up", sets: 3,
