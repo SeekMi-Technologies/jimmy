@@ -87,8 +87,13 @@ private struct RightEarTapDetector {
     private var firstTap: TimeInterval?
     private var pending: (second: TimeInterval, interval: TimeInterval)?
 
+    var isTrackingTap: Bool { firstTap != nil || pending != nil }
+
     mutating func process(_ sample: IMUSample, window: ClosedRange<TimeInterval>) -> TimeInterval? {
         guard sample.sensorLocation == .right else { return nil }
+        if let firstTap, sample.ts - firstTap > window.upperBound {
+            self.firstTap = nil
+        }
         defer {
             history.append(sample)
             if history.count > 40 { history.removeFirst() }
@@ -180,6 +185,11 @@ public final class HeadGestureDetector {
                 // Settling already takes ~220 ms. Allow a fresh baseline for pairs a second apart.
                 blockedUntil = sample.ts + 0.30
                 return .doubleTap(interval: interval)
+            }
+            // A shell impact can also rotate the bud. Never use that motion to skip.
+            if taps.isTrackingTap {
+                shakeStart = nil
+                return nil
             }
         } else {
             taps = RightEarTapDetector()

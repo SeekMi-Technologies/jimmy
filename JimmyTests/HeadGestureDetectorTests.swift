@@ -75,6 +75,16 @@ final class HeadGestureDetectorTests: XCTestCase {
         }
     }
 
+    func testTapWithYawReversalStartsInsteadOfSkipping() {
+        var frames = HeadphoneMotionEngine.buildMockFrames(for: .doubleTap, startTs: 100)
+        frames[13] = makeSample(ts: frames[13].ts, rz: 1.2)
+        frames[14] = makeSample(ts: frames[14].ts, rz: 3, ax: 0.55)
+        frames[25] = makeSample(ts: frames[25].ts, rz: -3, ax: 0.55)
+        let events = feedFrames(frames, into: HeadGestureDetector(), allowTap: true, allowShake: true)
+        XCTAssertEqual(events.count, 1)
+        guard case .doubleTap = events.first else { return XCTFail("Tap lost to shake") }
+    }
+
     func testContinuousShakeSkipsOnceUntilYawSettles() {
         let detector = HeadGestureDetector()
         var skips = 0
