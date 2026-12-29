@@ -8,15 +8,15 @@ Our goal is to keep you in that flow state until the last rep. Jimmy should give
 
 ## Try a workout
 
-In **Plans**, open the **More** menu and choose **Dorm Test** for a short workout with three sets.
+Select today in the calendar. Open **More → Dorm Test**, then tap **Save → Start Workout** for a short workout with three sets.
 
 1. Tap **Start** when ready. Hop in place for 30 seconds. The timer ends the set automatically.
 2. Start the push-up set, do 20 reps, then tap **Done**.
-3. Repeat for 20 bodyIight squats. Open **History** to review the session and its Apple Health save status.
+3. Repeat for 20 bodyweight squats. Expand the session under today’s date to review each set and check its Apple Health status.
 
-The Lock Screen Live Activity and Dynamic Island show workout progress. You can also use the Live Activity controls to advance a set or extend a rest. Rep counts in the current app are targets you set in the plan.
+The Lock Screen Live Activity and Dynamic Island show workout progress. You can also use the Live Activity controls to advance a set or extend a rest. Tapping **Done** logs the displayed reps and load. Correct them during rest or later in the journal.
 
-**Experimental controls are still enabled.** When the right AirPod supplies motion data, a double tap on its stem can start a set, finish a rep set, or end a rest. A head shake in **Ready** skips the set. Both can misfire during ordinary movement. I use the on-screen controls as a fallback.
+**To try rest gestures**, choose **Home Test** instead. When a rest timer ends, Jimmy asks if you’re ready. Nod to start the next set, or shake your head within six seconds to add 30 seconds. You can nod at any point during the extension. If you keep resting, Jimmy tracks the extra time. Use **Skip Set** on screen to skip. Active sets ignore head gestures, and double taps no longer control workouts.
 
 ## Trial and error
 
@@ -30,9 +30,9 @@ I switched to a HealthKit workout session, made timers follow their deadlines ev
 
 I tried double nods to advance the plan and side-to-side shakes to skip. I calibrated the axes for each person and added a 3D coach to demonstrate the motions. The hardest part was telling a deliberate command from the movement of the exercise itself.
 
-During one workout, Jimmy started and finished a push-up set in **1.9 seconds** while I Ire still jumping rope. Later, it ended the entire session on the third pull-up of the final set. Recording stopped with it. I also saw the opposite problem when a small sideways movement caused Jimmy to miss a deliberate nod.
+During one workout, Jimmy started and finished a push-up set in **1.9 seconds** while I was still jumping rope. Later, it ended the entire session on the third pull-up of the final set. Recording stopped with it. I also saw the opposite problem when a small sideways movement caused Jimmy to miss a deliberate nod.
 
-I removed nod calibration and the coach. Shaking was easier to spot, but looking to one side and back could trigger it. Repeating it throughout a workout felt awkward, so the current build only accepts it in **Ready**.
+I removed nod calibration and the coach. Shaking was easier to spot, but looking to one side and back could trigger it. Repeating it throughout a workout felt awkward, so I limited shakes to a short window after a rest prompt.
 
 ### What if Jimmy asked first?
 
@@ -42,29 +42,29 @@ Siri and voice shortcuts would require speaking during a workout. I wanted to tr
 
 ### Could I feel two taps through the motion sensor?
 
-I tried tapping the AirPod shell, then lightly tapping the stem. The motion sensor picked up two short spikes with a quiet gap betIen them. In one recording, all 1,633 samples came from the right ear. Taps on the right stood out clearly. Taps on the left barely registered. iOS supplies one ear's motion at a time and the source can change, so Jimmy now logs the source with every sample.
+I tried tapping the AirPod shell, then lightly tapping the stem. The motion sensor picked up two short spikes with a quiet gap between them. In one recording, all 1,633 samples came from the right ear. Taps on the right stood out clearly. Taps on the left barely registered. iOS supplies one ear's motion at a time and the source can change, so Jimmy now logs the source with every sample.
 
-Fixed thresholds missed light taps. LoIring them admitted ordinary movement. I added a **Start** and **Stop** calibration that learns from the shape and spacing of a person's taps. I also checked how quickly motion settled betIen impacts. The tuned detector found 11 clear pairs and fired zero times across 18 comparison recordings. I used those recordings to tune it, so those numbers only describe the replay.
+Fixed thresholds missed light taps. Lowering them admitted ordinary movement. I added a **Start** and **Stop** calibration that learns from the shape and spacing of a person's taps. I also checked how quickly motion settled between impacts. The tuned detector found 11 clear pairs and fired zero times across 18 comparison recordings. I used those recordings to tune it, so those numbers only describe the replay.
 
 In use, misses and false triggers made us keep trying. Harder taps hurt. Even a perfect detector would have required **five double taps** for the three sets in Dorm Test. I dropped tapping as the long-term control scheme.
 
 ### Could a timer handle everything?
 
-For 30 seconds of hops, the timer already knows when to finish. I considered pacing push-ups and squats with a beat, or starting each set after a fixed countdown. A countdown can expire while you're still getting into position. TInty beats can pass while you're catching your breath. I wanted Jimmy to follow the pace I actually kept.
+For 30 seconds of hops, the timer already knows when to finish. I considered pacing push-ups and squats with a beat, or starting each set after a fixed countdown. A countdown can expire while you're still getting into position. Twenty beats can pass while you're catching your breath. I wanted Jimmy to follow the pace I actually kept.
 
 ## Motion data and workout history
 
-Jimmy records a timeline of work and rest intervals. With HealthKit authorization, it saves workouts that contain active time to Apple Health. If a save fails, you can retry from **History**.
+Jimmy records a timeline of work and rest intervals. With HealthKit authorization, it saves workouts that contain active time to Apple Health. Use **Check** on the calendar entry to compare the start, end and duration with Apple Health. If a save fails, you can retry there. When ending early, **Keep Local Only** saves the session on the phone.
 
-During a workout, Jimmy records headphone motion locally. Open a saved session in **History** to export CSV or JSONL. Each sample includes a timestamp, orientation, rotation rate, gravity, user acceleration, exercise label, set index, and source ear when available. AirPods 4 delivered about 50 samples per second in device tests. Use timestamps to account for gaps and changes in sample rate.
+During a workout, Jimmy records headphone motion locally. Open a saved session in the calendar to export CSV or JSONL. Each sample includes a timestamp, orientation, rotation rate, gravity, user acceleration, exercise label, set index, and source ear when available. AirPods 4 delivered about 50 samples per second in device tests. Use timestamps to account for gaps and changes in sample rate.
 
-The exercise label and set index describe the app's state. For example, someone jumping rope betIen pull-up sets may appear under `rest` in the recording. This distinction matters when labeling data for training.
+The exercise label and set index describe the app's state. For example, someone jumping rope between pull-up sets may appear under `rest` in the recording. This distinction matters when labeling data for training.
 
 ## Learning to follow a workout
 
 Our first offline test used two push-up sets from one workout. I trained a simple classifier on one set and tested on the other, then swapped them. It kept both sets intact through pauses, but also mistook other movements for push-ups. I estimated the boundaries from motion traces. I still need synchronized video and workouts from different days to evaluate it.
 
-The next step is a small [on-device motion model](docs/jimmy-data-collection-and-ml-pipeline.md) using Core ML. I want to ansIr two questions separately.
+The next step is a small [on-device motion model](docs/jimmy-data-collection-and-ml-pipeline.md) using Core ML. I want to answer two questions separately.
 
 1. **What is the person doing?** Recognize jump rope, push-ups, pull-ups, squats, walking, resting, and transitions such as getting into position or stepping away. Count reps from the movement cycles.
 2. **Where are they in the plan?** Use the planned exercise, rep target, and recent movement to interpret a pause. Holding the bar after three pull-ups should keep the set open. Dropping down and walking away is stronger evidence that the set is over. Timed sets can keep their countdown.

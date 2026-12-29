@@ -99,10 +99,12 @@ final class WorkoutCoordinatorE2ETests: XCTestCase {
             clock = (frames.last?.ts ?? clock) + 1.0
         }
 
-        // 2. Ready -> accidental single nod ignored; unified Double tap starts Weighted Pull-Up Set 1
+        // The initial ready state requires manual input.
         feed(.nod)
         XCTAssertEqual(coordinator.snapshot.phase, .ready, "Single nod must not accidentally start set")
         feed(.doubleTap)
+        XCTAssertEqual(coordinator.snapshot.phase, .ready)
+        coordinator.handlePrimaryAdvance()
         XCTAssertEqual(coordinator.snapshot.phase, .active)
         XCTAssertEqual(coordinator.snapshot.activeSetIndex, 1)
         XCTAssertEqual(coordinator.snapshot.remainingSeconds, 0, "Reps set must not have a countdown")
@@ -111,6 +113,9 @@ final class WorkoutCoordinatorE2ETests: XCTestCase {
         feed(.nod)
         XCTAssertEqual(coordinator.snapshot.phase, .active, "Single nod during active set must NOT finish set")
         feed(.doubleTap)
+        feed(.shake)
+        XCTAssertEqual(coordinator.snapshot.phase, .active)
+        coordinator.handlePrimaryAdvance()
         XCTAssertEqual(coordinator.snapshot.phase, .rest)
         XCTAssertEqual(coordinator.snapshot.currentStep?.setIndex, 2)
 
@@ -124,6 +129,7 @@ final class WorkoutCoordinatorE2ETests: XCTestCase {
         // 7. Complete Set 1 again immediately after undo -> Rest
         clock += 1.5
         feed(.doubleTap)
+        coordinator.handlePrimaryAdvance()
         XCTAssertEqual(coordinator.snapshot.phase, .rest)
 
         // 9. Siri AddRestTimeIntent extends rest by +60s
@@ -140,13 +146,14 @@ final class WorkoutCoordinatorE2ETests: XCTestCase {
         let resumePrompts = spyVoice.spokenCues.dropFirst(cuesBeforeReconnect).filter { $0 == CoachCueFormatter.resumePrompt() }
         XCTAssertEqual(resumePrompts.count, 1, "Duplicate AirPods reconnect callbacks must debounce resume prompt")
 
-        // Unified Double tap resumes from Paused back to Rest
+        // Resume manually.
         clock += 3.5
         feed(.doubleTap)
+        coordinator.handlePrimaryAdvance()
         XCTAssertEqual(coordinator.snapshot.phase, .rest)
 
-        // A fresh double tap ends rest without starting the next set.
-        feed(.doubleTap)
+        // End rest manually without starting the next set.
+        coordinator.handlePrimaryAdvance()
         XCTAssertEqual(coordinator.snapshot.phase, .ready)
         XCTAssertFalse(coordinator.snapshot.isExtraRestActive)
         XCTAssertEqual(coordinator.snapshot.currentStep?.setIndex, 2)
@@ -157,18 +164,22 @@ final class WorkoutCoordinatorE2ETests: XCTestCase {
         XCTAssertEqual(coordinator.snapshot.phase, .ready)
         XCTAssertEqual(coordinator.snapshot.currentStep?.exerciseName, pushUp.name)
 
-        // 12. Shake in Ready skips Push-Up -> Bodyweight Squat Ready
+        // A free transition has no gesture prompt.
         clock += 1.0
         feed(.shake)
+        XCTAssertEqual(coordinator.snapshot.currentStep?.exerciseName, pushUp.name)
+        coordinator.perform(.skipSet, expectedVersion: coordinator.version)
         XCTAssertEqual(coordinator.snapshot.phase, .ready)
         XCTAssertEqual(coordinator.snapshot.currentStep?.exerciseName, squat.name)
 
         // Final completion saves once and ignores shake.
         clock += 1.0
         feed(.doubleTap)
+        coordinator.handlePrimaryAdvance()
         XCTAssertEqual(coordinator.snapshot.phase, .active)
         clock += 4.0
         feed(.doubleTap)
+        coordinator.handlePrimaryAdvance()
         XCTAssertEqual(coordinator.snapshot.phase, .completed)
         feed(.shake)
         XCTAssertEqual(coordinator.snapshot.phase, .completed)
@@ -200,7 +211,7 @@ final class WorkoutCoordinatorE2ETests: XCTestCase {
         XCTAssertEqual(jsonlLines.count, fedSamples)
     }
 
-    func testDoubleTapStartsTimedSetAndOnlyButtonCanFinishEarly() {
+    func testDoubleTapCannotStartOrFinishTimedSet() {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("jimmy-timed-e2e-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -225,11 +236,13 @@ final class WorkoutCoordinatorE2ETests: XCTestCase {
         coordinator.startWorkout(name: "Timed Test", blocks: [plank])
         XCTAssertEqual(coordinator.snapshot.phase, .ready)
 
-        // Double tap in READY starts the timed set
+        // Double tap has no workout action.
         let start = ProcessInfo.processInfo.systemUptime
         for f in HeadphoneMotionEngine.buildMockFrames(for: .doubleTap, startTs: start) {
             coordinator.handleIncomingIMUSample(f)
         }
+        XCTAssertEqual(coordinator.snapshot.phase, .ready)
+        coordinator.handlePrimaryAdvance()
         XCTAssertEqual(coordinator.snapshot.phase, .active)
 
         for f in HeadphoneMotionEngine.buildMockFrames(for: .doubleTap, startTs: start + 1.0) {

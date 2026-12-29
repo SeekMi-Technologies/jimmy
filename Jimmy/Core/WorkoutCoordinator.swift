@@ -25,6 +25,8 @@ public final class WorkoutCoordinator {
 
     public private(set) var version = UUID()
     private var inputBoundary: TimeInterval = 0
+    private(set) var acceptsNod = false
+    private(set) var shakeUntil: TimeInterval?
 
     public private(set) var plans: [WorkoutPlan] = []
     public private(set) var history: [WorkoutSessionSummary] = []
@@ -54,6 +56,10 @@ public final class WorkoutCoordinator {
     private var currentSessionStartedAt: Date?
     private var timeline: WorkoutTimeline?
     private var healthWrites: Set<UUID> = []
+    private(set) var setLogs: [UUID: SetLog] = [:]
+    private var skippedSteps = Set<UUID>()
+    private(set) var lastCompletedStep: WorkoutStep?
+    var saveError: String?
     private var currentSessionExerciseNames: [String] = []
     private var completedSetsCount: Int = 0
     private var hasPersistedCurrentSession: Bool = false
@@ -151,7 +157,7 @@ public final class WorkoutCoordinator {
             try planStore.save(updated)
             plans = try planStore.loadPlans()
         } catch {
-            appendLog("Failed to save plan: \(error.localizedDescription)")
+            saveError = "Could not save plan. " + error.localizedDescription
         }
     }
 
@@ -277,6 +283,9 @@ public final class WorkoutCoordinator {
         motionSource = .unknown
         activePlanName = name
         currentSessionStartedAt = Date()
+        setLogs = [:]
+        skippedSteps = []
+        lastCompletedStep = nil
         timeline = nil
         currentSessionExerciseNames = blocks.map(\.exerciseName)
         completedSetsCount = 0
@@ -294,7 +303,7 @@ public final class WorkoutCoordinator {
         publish(events, now: now, startSource: source)
     }
 
-    public func stopWorkout(saveHistory: Bool = true) {
+    public func stopWorkout(saveHistory: Bool = true, syncHealth: Bool = true) {
         let now = Date()
         if saveHistory { advanceTime(now: now) }
         completionTeardownTask?.cancel()
@@ -302,10 +311,12 @@ public final class WorkoutCoordinator {
         let files = tearDownBackgroundCapture()
         if saveHistory {
             timeline?.close(snapshot, at: now, outcome: .stopped)
-            persistCurrentSessionIfNeeded(files: files)
+            persistCurrentSessionIfNeeded(files: files, syncHealth: syncHealth)
         }
         _ = stateMachine.startWorkout(blocks: [], now: Date())
         currentSessionStartedAt = nil
+        acceptsNod = false
+        shakeUntil = nil
         activePlanName = ""
         snapshot = stateMachine.snapshot()
         version = UUID()
@@ -529,21 +540,21 @@ public final class WorkoutCoordinator {
             advanceTime(now: now)
             return
         }
-        let phase = snapshot.phase
-        let timedSet = phase == .active && snapshot.currentStep?.kind == .timed
-        guard let gesture = gestureDetector.process(
-            sample: sample, allowTap: phase.primaryAction != nil && !timedSet, allowShake: phase == .ready
-        ) else { return }
-
-        let action: WorkoutAction
-        switch gesture {
-        case .doubleTap:
-            guard let primary = phase.primaryAction else { return }
-            action = primary
-        case .shake:
-            action = .skipSet
+        let uptime = ProcessInfo.processInfo.systemUptime
+        guard acceptsNod, snapshot.phase == .ready || snapshot.phase == .rest,
+              uptime - sample.ts < 0.5 else { return }
+        let allowShake = shakeUntil.map { max(sample.ts, uptime) <= $0 } ?? false
+        switch gestureDetector.restAnswer(sample, allowShake: allowShake) {
+        case .start:
+            if snapshot.phase == .rest {
+                // Finish the extension and start atomically, without a second prompt.
+                stateMachine.triggerStart(now: now)
+            }
+            publish(stateMachine.triggerStart(now: now), now: now)
+        case .extend:
+            handleAddRestTime(seconds: 30, source: "Shake", now: now)
+        case nil: break
         }
-        perform(action, expectedVersion: version, source: "\(gesture) ts=\(sample.ts)")
     }
 
     public func reconcileOnForeground() {
@@ -552,8 +563,12 @@ public final class WorkoutCoordinator {
             workoutSession?.reconcile()
             liveActivity.reconcile(with: presentation)
         }
-        for session in history where session.healthStatus == .pending {
-            saveToHealth(session.id)
+        for session in history {
+            switch session.healthStatus {
+            case .pending: saveToHealth(session.id)
+            case .saved, .unverified: saveToHealth(session.id, verifyOnly: true)
+            default: break
+            }
         }
     }
 
@@ -592,7 +607,12 @@ public final class WorkoutCoordinator {
         snapshot = stateMachine.snapshot(now: now)
         version = UUID()
         inputBoundary = ProcessInfo.processInfo.systemUptime
-        gestureDetector.clearPendingGesture(at: latestSample)
+        acceptsNod = acceptsNod && snapshot.phase == .rest && events.contains {
+            if case .restExtended = $0 { return true }
+            return false
+        }
+        shakeUntil = nil
+        gestureDetector.reset()
         if let startSource {
             liveActivity.start(with: presentation, title: activePlanName, source: startSource)
         } else {
@@ -607,8 +627,17 @@ public final class WorkoutCoordinator {
         appendLog("\(version.uuidString.prefix(8)) \(snapshot.phase.rawValue) \(snapshot.currentStep?.setBadge ?? "-")")
         for event in events {
             switch event {
-            case .setCompleted: completedSetsCount += 1
-            case .completionUndone: completedSetsCount = max(0, completedSetsCount - 1)
+            case .setCompleted(let step, _):
+                completedSetsCount += 1
+                lastCompletedStep = step
+                setLogs[step.id] = SetLog(step: step)
+            case .exerciseSkipped:
+                let end = snapshot.phase == .completed ? snapshot.totalSteps : snapshot.stepIndex
+                skippedSteps.formUnion(stateMachine.steps[previous.stepIndex..<end].map(\.id))
+            case .completionUndone(let step):
+                completedSetsCount = max(0, completedSetsCount - 1)
+                lastCompletedStep = nil
+                setLogs.removeValue(forKey: step.id)
             case .paused: workoutSession?.setPaused(true)
             case .resumed: workoutSession?.setPaused(false)
             case .workoutCompleted: scheduleCompletionTeardown()
@@ -643,9 +672,16 @@ public final class WorkoutCoordinator {
             case .restWarning15s:
                 if events.count == 1 { voiceEngine.speak(CoachCueFormatter.restWarning15s()) }
             case .restFinished(let nextStep):
-                voiceEngine.speak(CoachCueFormatter.nextSetReady(step: nextStep))
+                if snapshot.isExtraRestActive {
+                    voiceEngine.speak("\(nextStep.exerciseName), ready?")
+                    inputBoundary = ProcessInfo.processInfo.systemUptime
+                    acceptsNod = true
+                    shakeUntil = inputBoundary + 6
+                } else {
+                    voiceEngine.speak(nextStep.exerciseName)
+                }
             case .restExtended(let added, _):
-                voiceEngine.speak(CoachCueFormatter.restExtended(addedSeconds: added))
+                if !acceptsNod { voiceEngine.speak(CoachCueFormatter.restExtended(addedSeconds: added)) }
             case .exerciseSkipped(_, let nextStep):
                 if let nextStep {
                     voiceEngine.speak(CoachCueFormatter.exerciseSkipped(nextStep: nextStep))
@@ -680,12 +716,12 @@ public final class WorkoutCoordinator {
         }
     }
 
-    private func persistCurrentSessionIfNeeded(files: IMURecordingFiles?) {
+    private func persistCurrentSessionIfNeeded(files: IMURecordingFiles?, syncHealth: Bool = true) {
         guard !hasPersistedCurrentSession, let startedAt = currentSessionStartedAt else { return }
         hasPersistedCurrentSession = true
 
-        let shouldSaveToHealth = workoutSession != nil && timeline?.hasWork == true
-        let summary = WorkoutSessionSummary(
+        let shouldSaveToHealth = syncHealth && workoutSession != nil && timeline?.hasWork == true
+        var summary = WorkoutSessionSummary(
             planName: activePlanName.isEmpty ? "Workout" : activePlanName,
             startedAt: timeline?.startedAt ?? startedAt,
             endedAt: timeline?.endedAt ?? Date(),
@@ -697,30 +733,59 @@ public final class WorkoutCoordinator {
             csvFileName: files?.csvURL.lastPathComponent,
             jsonlFileName: files?.jsonlURL.lastPathComponent,
             timeline: timeline,
-            healthStatus: shouldSaveToHealth ? .pending : nil
+            healthStatus: shouldSaveToHealth ? .pending : (syncHealth ? nil : .localOnly)
         )
+        summary.plannedSteps = stateMachine.steps
+        summary.setLogs = setLogs
+        summary.skippedSteps = skippedSteps
         do {
             try historyStore.append(summary)
         } catch {
-            appendLog("Failed to save workout history: \(error.localizedDescription)")
+            saveError = "Could not save workout history. " + error.localizedDescription
         }
         history.insert(summary, at: 0)
         if shouldSaveToHealth { saveToHealth(summary.id) }
     }
 
-    func saveToHealth(_ id: UUID) {
+    func correctSet(_ log: SetLog, step: WorkoutStep, sessionID: UUID? = nil) {
+        guard log.loadKg.isFinite, log.loadKg >= 0, (log.reps ?? 0) >= 0 else { return }
+        // The last timed set can finish while the previous set's editor is open.
+        let persistedID = sessionID ?? (hasPersistedCurrentSession ? history.first?.id : nil)
+        if let persistedID {
+            guard let index = history.firstIndex(where: { $0.id == persistedID }),
+                  history[index].recordedSteps.contains(where: { $0.id == step.id }) else { return }
+            var updated = history[index]
+            if updated.setLogs == nil { updated.setLogs = [:] }
+            updated.setLogs?[step.id] = log
+            do {
+                try historyStore.append(updated)
+                history[index] = updated
+            } catch { saveError = error.localizedDescription }
+        } else if setLogs[step.id] != nil {
+            setLogs[step.id] = log
+        }
+    }
+
+    func saveToHealth(_ id: UUID, verifyOnly: Bool = false) {
         guard let workoutSession, let row = history.firstIndex(where: { $0.id == id }),
-              let timeline = history[row].timeline, let current = history[row].healthStatus,
-              current != .saved, healthWrites.insert(id).inserted else { return }
-        history[row].healthStatus = .pending
+              let timeline = history[row].timeline,
+              timeline.hasWork,
+              verifyOnly || ![.saved, .verified, .unverified].contains(history[row].healthStatus),
+              healthWrites.insert(id).inserted else { return }
+        // A read-only check must never leave a pending write in a concurrently edited record.
+        if !verifyOnly { history[row].healthStatus = .pending }
         Task {
             defer { healthWrites.remove(id) }
             let status: HealthSaveStatus
             do {
-                status = try await workoutSession.save(id: id, timeline: timeline)
+                if verifyOnly {
+                    status = try await workoutSession.verify(id: id, timeline: timeline)
+                } else {
+                    status = try await workoutSession.save(id: id, timeline: timeline)
+                }
                 appendLog("HealthKit save \(id.uuidString.prefix(8)) \(status)")
             } catch {
-                status = .failed
+                status = verifyOnly ? .unverified : .failed
                 appendLog("HealthKit save failed: \(error.localizedDescription)")
             }
             // A second workout may have started or this row may have been deleted.

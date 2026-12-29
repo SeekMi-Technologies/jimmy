@@ -6,7 +6,7 @@ final class JimmySimulatorE2EUITests: XCTestCase {
         continueAfterFailure = false
     }
 
-    func testFullSimulatorUIEndToEndPlanCreationMockAirPodsGesturesAndHistoryExport() throws {
+    func testPlanCreationManualWorkoutCorrectionsAndHistoryExport() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--uitesting-reset"]
         app.launch()
@@ -22,7 +22,7 @@ final class JimmySimulatorE2EUITests: XCTestCase {
         nameField.tap()
         nameField.typeText("Gym Pull & Squat")
 
-        // Add Weighted Pull-Up (set to 1 set so E2E completes cleanly)
+        // Add Weighted Pull-Up.
         app.buttons["Add Exercise"].tap()
         let searchField = app.searchFields.firstMatch
         XCTAssertTrue(searchField.waitForExistence(timeout: 3))
@@ -33,7 +33,7 @@ final class JimmySimulatorE2EUITests: XCTestCase {
         saveScreenshot(app: app, name: "02-exercise-library-search")
         weightedPullUpRow.tap()
 
-        // Configure Weighted Pull-Up to 1 set
+        // Configure Weighted Pull-Up to 2 sets.
         let addedPullUp = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Weighted Pull-Up")).firstMatch
         XCTAssertTrue(addedPullUp.waitForExistence(timeout: 3))
         addedPullUp.tap()
@@ -72,30 +72,24 @@ final class JimmySimulatorE2EUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Weighted Pull-Up"].exists)
         saveScreenshot(app: app, name: "04-active-workout-ready")
 
-        // 4. Open Debug sheet on top of ActiveWorkoutView -> trigger 50Hz mock Double Tap -> ACTIVE
-        app.buttons["Debug"].tap()
-        let doubleTapButton = app.buttons["Double Tap"]
-        XCTAssertTrue(doubleTapButton.waitForExistence(timeout: 3))
-        doubleTapButton.tap()
-        Thread.sleep(forTimeInterval: 1.4)
-        app.navigationBars["Debug & Hardware"].buttons["Done"].tap()
-
+        app.buttons["Start"].tap()
         XCTAssertTrue(app.staticTexts["ACTIVE"].waitForExistence(timeout: 3))
         // Reps show the target.
         XCTAssertFalse(app.staticTexts["Time Remaining"].exists)
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", " reps")).firstMatch.exists)
         saveScreenshot(app: app, name: "05-active-reps-no-countdown")
 
-        // 5. Trigger Double Tap -> REST countdown immediately
-        app.buttons["Debug"].tap()
-        XCTAssertTrue(doubleTapButton.waitForExistence(timeout: 3))
-        doubleTapButton.tap()
-        Thread.sleep(forTimeInterval: 1.4)
-        app.navigationBars["Debug & Hardware"].buttons["Done"].tap()
-
+        app.buttons["Done"].tap()
         XCTAssertTrue(app.staticTexts["REST"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.staticTexts["Next · Weighted Pull-Up"].exists)
         saveScreenshot(app: app, name: "06-rest-countdown")
+
+        app.buttons["+1 min"].tap()
+        app.buttons["Edit last set"].tap()
+        XCTAssertTrue(decrementSets.waitForExistence(timeout: 4))
+        decrementSets.tap()
+        app.buttons["Save"].tap()
+        XCTAssertTrue(app.staticTexts["REST"].waitForExistence(timeout: 3))
 
         // 7. End Rest Early -> READY (Pull-Up Set 2/2) -> Start Set -> Complete Set -> free transition directly to Bodyweight Squat READY (no REST)
         let endRestEarly = app.buttons["End Rest"]
@@ -120,51 +114,56 @@ final class JimmySimulatorE2EUITests: XCTestCase {
 
         app.buttons["Done"].tap()
 
-        // 8. Switch to History tab -> verify persisted session & CSV/JSONL export buttons
-        app.tabBars.buttons["History"].tap()
-        XCTAssertTrue(app.staticTexts["Gym Pull & Squat"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Export CSV"].exists)
+        XCTAssertTrue(app.buttons["Session"].waitForExistence(timeout: 5))
+        app.buttons["Session"].tap()
+        XCTAssertTrue(app.buttons["Correct set 2"].waitForExistence(timeout: 3))
+        app.swipeUp()
+        app.buttons["Session options"].tap()
+        XCTAssertTrue(app.buttons["Export CSV"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.buttons["Export JSONL"].exists)
         saveScreenshot(app: app, name: "08-history-export")
+        app.terminate()
     }
 
-    func testFullGestureCalibrationAndSandboxSimulatorE2E() throws {
+    func testCopyPlanToAnotherDayKeepsOriginalAfterRelaunch() {
         let app = XCUIApplication()
         app.launchArguments = ["--uitesting-reset"]
         app.launch()
+        app.buttons["More"].tap()
+        app.buttons["Home Test"].tap()
+        app.buttons["Save"].tap()
+        XCTAssertTrue(app.staticTexts["Home Test"].waitForExistence(timeout: 4))
+        app.buttons["Next week"].tap()
+        XCTAssertFalse(app.buttons["Start Workout"].exists)
+        app.buttons["Choose a Plan"].tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Home Test")).firstMatch.tap()
+        let name = app.textFields["e.g. Upper Pull & Jump Rope"]
+        XCTAssertTrue(name.waitForExistence(timeout: 4))
+        name.tap()
+        name.typeText(" Copy")
+        app.buttons["Save"].tap()
+        XCTAssertTrue(app.staticTexts["Home Test Copy"].waitForExistence(timeout: 4))
+        app.terminate()
+        app.launchArguments = []
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Home Test"].waitForExistence(timeout: 5))
+        app.buttons["Next week"].tap()
+        XCTAssertTrue(app.staticTexts["Home Test Copy"].waitForExistence(timeout: 4))
+    }
 
-        // 1. Open Gesture Calibration from Plans toolbar
-        let calButton = app.buttons["Gesture Calibration"]
-        XCTAssertTrue(calButton.waitForExistence(timeout: 5))
-        calButton.tap()
-
-        let title = app.staticTexts["calibrationStepTitle"]
-        XCTAssertTrue(title.waitForExistence(timeout: 5))
-        XCTAssertEqual(title.label, "Right AirPod")
-        app.buttons["Start"].tap()
-        let doubleTapButton = app.buttons["Double Tap"]
-        let badge = app.staticTexts["sandboxFeedbackBadge"]
-        doubleTapButton.tap()
-        XCTAssertTrue(app.staticTexts["sampleCount"].wait(for: \.label, toEqual: "50 samples", timeout: 4))
-        app.buttons["Stop"].tap()
-        expectation(for: NSPredicate(format: "label == %@", "Calibrated · Live Test"), evaluatedWith: title)
-        waitForExpectations(timeout: 5)
-        saveScreenshot(app: app, name: "09-calibration-sandbox-ready")
-
-        doubleTapButton.tap()
-        expectation(for: NSPredicate(format: "label == %@", "Double taps · 1"), evaluatedWith: badge)
-        waitForExpectations(timeout: 4)
-        app.buttons["Shake"].tap()
-        expectation(for: NSPredicate(format: "label == %@", "Shake detected"), evaluatedWith: badge)
-        waitForExpectations(timeout: 4)
-        saveScreenshot(app: app, name: "10-calibration-sandbox-verified")
-
-        // 6. Dismiss & reopen -> verify personalized calibration persisted
-        app.buttons["Done"].tap()
-        XCTAssertTrue(calButton.waitForExistence(timeout: 4))
-        calButton.tap()
-        XCTAssertTrue(title.waitForExistence(timeout: 4))
-        XCTAssertEqual(title.label, "Calibrated · Live Test")
+    func testMonthNavigationAndReturnToToday() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--uitesting-reset"]
+        app.launch()
+        let calendar = app.buttons["Calendar"]
+        XCTAssertTrue(calendar.waitForExistence(timeout: 5))
+        calendar.tap()
+        let month = calendar.label
+        app.buttons["Previous month"].tap()
+        XCTAssertNotEqual(calendar.label, month)
+        saveScreenshot(app: app, name: "09-month")
+        app.buttons["Next month"].tap()
+        XCTAssertEqual(calendar.label, month)
     }
 
     private func saveScreenshot(app: XCUIApplication, name: String) {

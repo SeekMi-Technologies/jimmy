@@ -2,110 +2,35 @@ import SwiftUI
 
 struct PlanListView: View {
     @Bindable var coordinator: WorkoutCoordinator
-    let onStartPlan: (WorkoutPlan) -> Void
-    let onOpenCalibration: () -> Void
-    let onOpenDebug: () -> Void
-
-    @State private var editingPlan: WorkoutPlan?
-    @State private var isCreatingNewPlan = false
+    let select: (WorkoutPlan) -> Void
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            Group {
-                if coordinator.plans.isEmpty {
-                    ContentUnavailableView {
-                        Label("No Workout Plans", systemImage: "figure.strengthtraining.traditional")
-                    } description: {
-                        Text("Create a plan or try a short workout.")
-                    } actions: {
-                        VStack(spacing: 10) {
-                            Button {
-                                isCreatingNewPlan = true
-                            } label: {
-                                Label("New Plan", systemImage: "plus")
-                                    .font(.headline)
+            List {
+                ForEach(coordinator.plans) { plan in
+                    Button {
+                        select(plan)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(plan.name).font(.headline)
+                            Text(plan.blocks.map(\.exerciseName).joined(separator: " · "))
+                                .font(.subheadline).foregroundStyle(.secondary)
+                            if let date = plan.scheduledFor {
+                                Text(date, style: .date).font(.caption).foregroundStyle(.secondary)
                             }
-                            .buttonStyle(.borderedProminent)
-
-                            Button {
-                                coordinator.loadStarterGymTestPlans()
-                            } label: {
-                                Label("Load 5 Gym Test Plans", systemImage: "tray.and.arrow.down")
-                                    .font(.subheadline.weight(.semibold))
-                            }
-                            .buttonStyle(.bordered)
                         }
+                        .padding(.vertical, 8)
                     }
-                } else {
-                    List {
-                        ForEach(coordinator.plans) { plan in
-                            PlanRowCard(
-                                plan: plan,
-                                onStart: { onStartPlan(plan) },
-                                onEdit: { editingPlan = plan }
-                            )
-                            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-                            .listRowSeparator(.hidden)
-                        }
-                        .onDelete { offsets in
-                            for idx in offsets {
-                                coordinator.deletePlan(id: coordinator.plans[idx].id)
-                            }
-                        }
-                    }
-                    .listStyle(.plain)
                 }
+                .onDelete { offsets in
+                    for id in offsets.map({ coordinator.plans[$0].id }) { coordinator.deletePlan(id: id) }
+                }
+                Button("New Plan") { select(WorkoutPlan(name: "", blocks: [])) }
             }
-            .navigationTitle("Jimmy")
+            .navigationTitle("Plans")
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    HStack(spacing: 12) {
-                        Button(action: onOpenCalibration) {
-                            Image(systemName: "airpods.gen4")
-                        }
-                        .accessibilityLabel("Gesture Calibration")
-                    }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 12) {
-                        Menu {
-                            Button("Dorm Test", systemImage: "figure.jumprope") {
-                                onStartPlan(.dormTest)
-                            }
-                            Button("Home Test", systemImage: "house") {
-                                onStartPlan(.homeTest)
-                            }
-                            Button("Load Starter Plans", systemImage: "tray.and.arrow.down") {
-                                coordinator.loadStarterGymTestPlans()
-                            }
-                            Button("Debug Settings", systemImage: "slider.horizontal.3", action: onOpenDebug)
-                        } label: {
-                            Image(systemName: "ellipsis")
-                        }
-                        .accessibilityLabel("More")
-
-                        Button {
-                            isCreatingNewPlan = true
-                        } label: {
-                            Image(systemName: "plus")
-                        }
-                        .accessibilityLabel("New Plan")
-                    }
-                }
-            }
-            .sheet(isPresented: $isCreatingNewPlan) {
-                PlanEditorView(
-                    catalog: coordinator.catalog,
-                    existingPlan: nil,
-                    onSave: { coordinator.savePlan($0) }
-                )
-            }
-            .sheet(item: $editingPlan) { plan in
-                PlanEditorView(
-                    catalog: coordinator.catalog,
-                    existingPlan: plan,
-                    onSave: { coordinator.savePlan($0) }
-                )
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
             }
         }
     }
@@ -130,49 +55,6 @@ extension WorkoutPlan {
             ExerciseBlock(exerciseName: "Jump Rope (Single-Under)", imuLabel: "jump_rope_single", sets: 2,
                           kind: .timed, targetDuration: 15, restSeconds: 10)
         ])
-    }
-}
-
-private struct PlanRowCard: View {
-    let plan: WorkoutPlan
-    let onStart: () -> Void
-    let onEdit: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(plan.name.isEmpty ? "Untitled Plan" : plan.name)
-                        .font(.headline)
-                    Text("\(plan.totalSets) sets · ~\(plan.estimatedMinutes) min")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("Edit", action: onEdit)
-                    .font(.subheadline)
-                    .buttonStyle(.borderless)
-            }
-
-            if !plan.blocks.isEmpty {
-                Text(plan.blocks.map(\.exerciseName).joined(separator: " · "))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-
-            Button(action: onStart) {
-                Label("Start Workout", systemImage: "play.fill")
-                    .font(.subheadline.bold())
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(plan.blocks.isEmpty)
-        }
-        .padding(14)
-        .background(Color(.secondarySystemBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 }
 
@@ -207,20 +89,13 @@ struct PlanEditorView: View {
                 }
 
                 Section {
-                    if blocks.isEmpty {
-                        Text("No exercises yet. Tap Add Exercise to browse the library.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    } else {
+                    if !blocks.isEmpty {
                         ForEach(Array(blocks.enumerated()), id: \.element.id) { idx, block in
                             Button {
                                 editingBlockIndex = idx
                             } label: {
-                                HStack(spacing: 10) {
-                                    Image(systemName: block.symbolName)
-                                        .foregroundStyle(.tint)
-                                        .frame(width: 24)
-                                    VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 8) {
+                                    VStack(alignment: .leading, spacing: 8) {
                                         Text(block.exerciseName)
                                             .font(.body)
                                             .foregroundStyle(.primary)
@@ -249,7 +124,11 @@ struct PlanEditorView: View {
                         Label("Add Exercise", systemImage: "plus.circle.fill")
                     }
                 } header: {
-                    Text("Exercises (\(blocks.count))")
+                    HStack {
+                        Text("Exercises (\(blocks.count))")
+                        Spacer()
+                        if blocks.count > 1 { EditButton() }
+                    }
                 }
             }
             .navigationTitle(existingPlan == nil ? "New Plan" : "Edit Plan")
@@ -341,8 +220,8 @@ private struct BlockConfigSheet: View {
                                 get: { block.targetDuration ?? 60 },
                                 set: { block.targetDuration = $0 }
                             ),
-                            in: 10...1800,
-                            step: 15
+                            in: 5...1800,
+                            step: 5
                         )
                     }
 
@@ -355,7 +234,7 @@ private struct BlockConfigSheet: View {
                             .frame(width: 100)
                             .onChange(of: loadText) { _, newValue in
                                 guard hasLoadedInitialLoad else { return }
-                                if let val = Double(newValue), val > 0 {
+                                if let val = Double(newValue.replacingOccurrences(of: ",", with: ".")), val.isFinite, val > 0 {
                                     block.loadKg = val
                                 } else {
                                     block.loadKg = nil

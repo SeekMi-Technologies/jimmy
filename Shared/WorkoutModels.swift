@@ -161,6 +161,7 @@ public struct ExerciseBlock: Identifiable, Codable, Sendable, Equatable {
 }
 
 public struct WorkoutPlan: Identifiable, Codable, Sendable, Equatable {
+    public var scheduledFor: Date?
     public let id: UUID
     public var name: String
     public var blocks: [ExerciseBlock]
@@ -299,7 +300,24 @@ public struct WorkoutTimeline: Codable, Equatable, Sendable {
 }
 
 public enum HealthSaveStatus: String, Codable, Sendable {
-    case pending, saved, failed, unavailable
+    case pending, saved, failed, unavailable, localOnly, unverified, missing, verified
+}
+
+public struct SetLog: Codable, Sendable, Equatable {
+    public var reps: Int?
+    public var loadKg: Double
+
+    init(step: WorkoutStep) {
+        reps = step.kind == .reps ? step.targetReps ?? 10 : nil
+        loadKg = step.loadKg ?? 0
+    }
+
+    var label: String {
+        var parts = [String]()
+        if let reps { parts.append("\(reps) reps") }
+        if loadKg > 0 { parts.append("+\(loadKg.formatted()) kg") }
+        return parts.joined(separator: " · ")
+    }
 }
 
 public struct WorkoutSessionSummary: Identifiable, Codable, Sendable, Equatable {
@@ -316,6 +334,23 @@ public struct WorkoutSessionSummary: Identifiable, Codable, Sendable, Equatable 
     public let jsonlFileName: String?
     public let timeline: WorkoutTimeline?
     public var healthStatus: HealthSaveStatus?
+    public var plannedSteps: [WorkoutStep]?
+    public var setLogs: [UUID: SetLog]?
+    public var skippedSteps: Set<UUID>?
+
+    public var recordedSteps: [WorkoutStep] {
+        if let plannedSteps { return plannedSteps }
+        var seen = Set<UUID>()
+        return (timeline?.entries ?? []).compactMap { entry in
+            seen.insert(entry.step.id).inserted ? entry.step : nil
+        }
+    }
+
+    public var isTraining: Bool {
+        completedSets > 0 || timeline?.entries.contains {
+            $0.kind == .work && $0.duration > 0
+        } == true
+    }
 
     public init(
         id: UUID = UUID(),

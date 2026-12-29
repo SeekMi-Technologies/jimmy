@@ -41,6 +41,9 @@ private final class SpyLiveActivityClient: LiveActivityClient {
 
 @MainActor
 private final class SpyWorkoutSession: WorkoutSessionControlling {
+    func verify(id: UUID, timeline: WorkoutTimeline) async throws -> HealthSaveStatus {
+        saved[id] == timeline ? .verified : .missing
+    }
     var onStatus: ((WorkoutSessionStatus) -> Void)?
     var events: [WorkoutSessionStatus] = []
     func start() { events.append(.starting) }
@@ -303,7 +306,7 @@ final class WorkoutStateMachineFormalVerifierTests: XCTestCase {
     }
 
     /// Verifies the Live Activity Lock-Step Bijection Invariant through WorkoutCoordinator + SpyLiveActivityClient:
-    /// After EVERY transition (Start, Double-Tap READY->ACTIVE, Double-Tap ACTIVE->REST, Manual Undo REST->ACTIVE,
+    /// After EVERY transition (Start, READY->ACTIVE, ACTIVE->REST, Manual Undo REST->ACTIVE,
     /// Complete->REST->Extra Rest, End Rest Early->READY, Skip Set, Exercise Change->Free READY, Pause/Resume),
     /// Dynamic Island / Lock Screen ContentState MUST strictly match App state with valid Apple-native timer intervals.
     @MainActor
@@ -338,17 +341,17 @@ final class WorkoutStateMachineFormalVerifierTests: XCTestCase {
         XCTAssertEqual(spyLA.latestState?.isExtraRest, false)
         XCTAssertNil(spyLA.latestState?.timerStartDate)
 
-        // 2. Double-Tap / Start Set -> ACTIVE with reps
-        _ = coordinator.handlePrimaryAdvance(source: "DoubleTap")
+        // 2. Start Set -> ACTIVE with reps
+        _ = coordinator.handlePrimaryAdvance()
         XCTAssertEqual(coordinator.snapshot.phase, .active)
-        XCTAssertEqual(spyLA.latestState?.phase, .active, "Dynamic Island must not stay stuck in READY after Double-Tap")
+        XCTAssertEqual(spyLA.latestState?.phase, .active, "Dynamic Island must not stay stuck in READY after Start")
         XCTAssertEqual(spyLA.latestState?.isCountdown, false)
         XCTAssertEqual(spyLA.latestState?.metric, "20 reps")
         XCTAssertNil(spyLA.latestState?.timerStartDate)
         XCTAssertNil(spyLA.latestState?.timerEndDate)
 
         // 3. Complete Set 1/2 -> Live Activity MUST switch to REST with native countdown timer
-        _ = coordinator.handlePrimaryAdvance(source: "DoubleTap")
+        _ = coordinator.handlePrimaryAdvance()
         XCTAssertEqual(coordinator.snapshot.phase, .rest)
         XCTAssertEqual(spyLA.latestState?.phase, .rest)
         XCTAssertEqual(spyLA.latestState?.setBadge, "Set 2/2")
@@ -365,7 +368,7 @@ final class WorkoutStateMachineFormalVerifierTests: XCTestCase {
         XCTAssertNil(spyLA.latestState?.timerStartDate)
 
         // 5. Complete Set 1/2 again -> End Rest Early -> Live Activity MUST enter READY (Set 2/2, no Extra Rest)
-        _ = coordinator.handlePrimaryAdvance(source: "DoubleTap")
+        _ = coordinator.handlePrimaryAdvance()
         XCTAssertEqual(spyLA.latestState?.phase, .rest)
         _ = coordinator.handlePrimaryAdvance(source: "UI")
         XCTAssertEqual(coordinator.snapshot.phase, .ready)
@@ -374,9 +377,9 @@ final class WorkoutStateMachineFormalVerifierTests: XCTestCase {
         XCTAssertEqual(spyLA.latestState?.isExtraRest, false)
 
         // 6. Start Set 2/2 -> Complete Set 2/2 -> Free exercise transition to Bodyweight Squat READY
-        _ = coordinator.handlePrimaryAdvance(source: "DoubleTap")
+        _ = coordinator.handlePrimaryAdvance()
         XCTAssertEqual(spyLA.latestState?.phase, .active)
-        _ = coordinator.handlePrimaryAdvance(source: "DoubleTap")
+        _ = coordinator.handlePrimaryAdvance()
         XCTAssertEqual(coordinator.snapshot.phase, .ready)
         XCTAssertEqual(spyLA.latestState?.phase, .ready)
         XCTAssertEqual(spyLA.latestState?.exerciseName, "Bodyweight Squat")
@@ -394,7 +397,7 @@ final class WorkoutStateMachineFormalVerifierTests: XCTestCase {
         coordinator.handlePause(reason: .manual, source: "UI")
         XCTAssertEqual(spyLA.latestState?.phase, .paused)
         XCTAssertEqual(spyLA.latestState?.pauseReason, .manual)
-        _ = coordinator.handlePrimaryAdvance(source: "DoubleTap")
+        _ = coordinator.handlePrimaryAdvance()
         XCTAssertEqual(spyLA.latestState?.phase, .ready)
         XCTAssertNil(spyLA.latestState?.pauseReason)
     }
@@ -500,31 +503,52 @@ final class WorkoutStateMachineFormalVerifierTests: XCTestCase {
         }
 
         coordinator.startWorkout(plan: .homeTest)
-        gesture(.doubleTap, expecting: .active, set: 1)
-        gesture(.doubleTap, expecting: .rest, set: 2)
+        gesture(.doubleTap, expecting: .ready, set: 1)
+        coordinator.handlePrimaryAdvance()
+        gesture(.nod, expecting: .active, set: 1)
+        coordinator.handlePrimaryAdvance()
         let rest = coordinator.version
         session.onStatus?(.running)
         XCTAssertEqual(card.updateCalls.count, 3)
         XCTAssertEqual(card.latestState?.version, rest)
         gesture(.shake, expecting: .rest, set: 2)
-        gesture(.doubleTap, expecting: .ready, set: 2)
-        XCTAssertFalse(coordinator.snapshot.isExtraRestActive)
-        coordinator.perform(.endRest, expectedVersion: rest)
-        XCTAssertEqual(coordinator.snapshot.phase, .ready)
+        gesture(.nod, expecting: .rest, set: 2)
+
+        func finishCountdown() async throws {
+            let deadline = try XCTUnwrap(coordinator.snapshot.deadline)
+            coordinator.perform(.endRest, expectedVersion: coordinator.version, now: deadline)
+            try await Task.sleep(for: .milliseconds(50))
+            XCTAssertTrue(coordinator.snapshot.isExtraRestActive)
+            XCTAssertTrue(coordinator.acceptsNod)
+        }
+
+        try await finishCountdown()
+        ts = ProcessInfo.processInfo.systemUptime - 2
+        gesture(.nod, expecting: .ready, set: 2)
+        ts = ProcessInfo.processInfo.systemUptime
+        gesture(.shake, expecting: .rest, set: 2)
+        XCTAssertEqual(coordinator.snapshot.remainingSeconds, 30)
+        gesture(.nod, expecting: .active, set: 2)
+        gesture(.shake, expecting: .active, set: 2)
+        coordinator.handlePrimaryAdvance()
+        try await finishCountdown()
+        ts += 10
         gesture(.shake, expecting: .ready, set: 3)
+        gesture(.nod, expecting: .active, set: 3)
         coordinator.handlePause(reason: .manual)
-        gesture(.doubleTap, expecting: .ready, set: 3)
-        gesture(.doubleTap, expecting: .active, set: 3)
-        gesture(.doubleTap, expecting: .ready, set: 1)
-        gesture(.doubleTap, expecting: .active, set: 1)
+        gesture(.doubleTap, expecting: .paused, set: 3)
+        coordinator.handlePrimaryAdvance()
+        coordinator.perform(.skipSet, expectedVersion: coordinator.version)
+        gesture(.nod, expecting: .ready, set: 1)
+        coordinator.handlePrimaryAdvance()
         XCTAssertTrue(coordinator.presentation.isCountdown)
         gesture(.doubleTap, expecting: .active, set: 1)
-        _ = coordinator.handlePrimaryAdvance(source: "UI")
+        coordinator.handlePrimaryAdvance()
         XCTAssertEqual(coordinator.snapshot.phase, .rest)
-        gesture(.doubleTap, expecting: .ready, set: 2)
+        coordinator.handlePrimaryAdvance()
+        coordinator.handlePrimaryAdvance()
         gesture(.doubleTap, expecting: .active, set: 2)
-        gesture(.doubleTap, expecting: .active, set: 2)
-        _ = coordinator.handlePrimaryAdvance(source: "UI")
+        coordinator.handlePrimaryAdvance()
         XCTAssertEqual(coordinator.snapshot.phase, .completed)
         XCTAssertEqual(card.latestState, coordinator.presentation)
         XCTAssertEqual(session.events, [.starting, .paused, .running])
@@ -595,6 +619,8 @@ final class WorkoutStateMachineFormalVerifierTests: XCTestCase {
         XCTAssertEqual(timeline.entries.map(\.step.setIndex), [1, 2, 2, 2])
         XCTAssertEqual(session.saved[morning.id], timeline)
         XCTAssertEqual(morning.healthStatus, .saved)
+        XCTAssertEqual(morning.results.map(\.work), [15, 7])
+        XCTAssertEqual(morning.results.map(\.rest), [17.5, 0])
         let events = HealthWorkoutSession.events(for: timeline)
         XCTAssertEqual(events.map(\.type), Array(repeating: .segment, count: 4))
         XCTAssertEqual(events.map(\.dateInterval.duration), [15, 10, 7.5, 7])
@@ -661,6 +687,53 @@ final class WorkoutStateMachineFormalVerifierTests: XCTestCase {
         XCTAssertEqual(session.saveCalls, 2)
         XCTAssertEqual(try store.loadSessions().first?.healthStatus, .saved)
         XCTAssertEqual(session.saved[local.id], timeline)
+        coordinator.saveToHealth(local.id, verifyOnly: true)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(try store.loadSessions().first?.healthStatus, .verified)
+        XCTAssertEqual(session.saveCalls, 2)
+    }
+
+    @MainActor
+    func testLocalJournalPreservesPlanCorrectionsAndSkippedSetsBeforeFirstStart() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = JSONWorkoutHistoryStore(directory: directory)
+        let session = SpyWorkoutSession()
+        let coordinator = WorkoutCoordinator(
+            planStore: JSONWorkoutPlanStore(directory: directory), historyStore: store,
+            calibrationStore: JSONGestureCalibrationStore(directory: directory),
+            imuRecorder: IMURecorder(directory: directory),
+            liveActivity: SpyLiveActivityClient(), workoutSession: session, voiceEngine: SilentSpyVoice()
+        )
+        coordinator.startWorkout(plan: .homeTest)
+        coordinator.perform(.skipSet, expectedVersion: coordinator.version)
+        coordinator.handlePrimaryAdvance()
+        coordinator.handlePrimaryAdvance()
+        let step = try XCTUnwrap(coordinator.lastCompletedStep)
+        var log = try XCTUnwrap(coordinator.setLogs[step.id])
+        XCTAssertEqual(log.reps, 5)
+        log.reps = 3
+        log.loadKg = 2.5
+        coordinator.correctSet(log, step: step)
+        coordinator.stopWorkout(syncHealth: false)
+        let record = try XCTUnwrap(store.loadSessions().first)
+        XCTAssertEqual(record.healthStatus, .localOnly)
+        XCTAssertEqual(session.saveCalls, 0)
+        XCTAssertEqual(record.results.count, 5)
+        XCTAssertEqual(record.results[0].outcome, .skipped)
+        XCTAssertEqual(record.results[1].log, log)
+        XCTAssertEqual(record.results[2].label, "Not started")
+        XCTAssertEqual(record.repeatPlan?.blocks.first?.targetReps, 5)
+        log.reps = 4
+        coordinator.correctSet(log, step: step, sessionID: record.id)
+        XCTAssertEqual(try store.loadSessions().first?.results[1].log, log)
+        var legacy = record
+        legacy.plannedSteps = nil
+        legacy.setLogs = nil
+        legacy.skippedSteps = nil
+        let decoded = try JSONDecoder().decode(WorkoutSessionSummary.self, from: JSONEncoder().encode(legacy))
+        XCTAssertNil(decoded.results.first?.log)
+        XCTAssertEqual(decoded.results.first?.step.targetReps, 5)
     }
 
     @MainActor
