@@ -13,6 +13,16 @@ private final class SpyVoiceEngine: CoachVoiceProviding {
 
 @MainActor
 final class WorkoutCoordinatorE2ETests: XCTestCase {
+    func testPlanAndSetWeightsAcceptDisplayedPlusAndLocalizedDigits() {
+        XCTAssertEqual(SetLog.parseWeight("+5"), 5)
+        XCTAssertEqual(SetLog.parseWeight(" +2,5 "), 2.5)
+        XCTAssertEqual(SetLog.parseWeight("+٢٫٥"), 2.5)
+        XCTAssertEqual(SetLog.parseWeight(""), 0)
+        XCTAssertNil(SetLog.parseWeight("+"))
+        XCTAssertNil(SetLog.parseWeight("++5"))
+        XCTAssertNil(SetLog.parseWeight("-5"))
+    }
+
     func testFullPhase1IntegrationCatalogStorageCoordinator50HzIMUAndHistoryExport() async throws {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("jimmy_phase1_e2e_\(UUID().uuidString)", isDirectory: true)

@@ -233,12 +233,8 @@ private struct BlockConfigSheet: View {
                             .multilineTextAlignment(.trailing)
                             .frame(width: 100)
                             .onChange(of: loadText) { _, newValue in
-                                guard hasLoadedInitialLoad else { return }
-                                if let val = SetLog.parseWeight(newValue), val > 0 {
-                                    block.loadKg = val
-                                } else {
-                                    block.loadKg = nil
-                                }
+                                guard hasLoadedInitialLoad, let value = SetLog.parseWeight(newValue) else { return }
+                                block.loadKg = value > 0 ? value : nil
                             }
                     }
 
@@ -253,6 +249,7 @@ private struct BlockConfigSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
+                        .disabled(SetLog.parseWeight(loadText) == nil)
                 }
             }
             .onAppear {

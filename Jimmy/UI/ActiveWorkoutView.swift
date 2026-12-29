@@ -134,9 +134,11 @@ struct ActiveWorkoutView: View {
 
 extension SetLog {
     static func parseWeight(_ text: String) -> Double? {
-        if text.isEmpty { return 0 }
+        var input = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if input.isEmpty { return 0 }
+        if input.first == "+" { input.removeFirst() }
         var normalized = ""
-        for character in text {
+        for character in input {
             if character == "." || character == "," || character == "٫" {
                 normalized.append(".")
             } else if let digit = character.wholeNumberValue, (0...9).contains(digit) {
