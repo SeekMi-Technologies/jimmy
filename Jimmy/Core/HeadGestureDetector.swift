@@ -98,14 +98,14 @@ private struct RightEarTapDetector {
             history.append(sample)
             if history.count > 40 { history.removeFirst() }
         }
-        // At 50 Hz check eight samples after the initial 80 ms of ring-down.
+        // At 50 Hz the settling window normally spans eight samples.
         // Removing or reseating the bud tends to produce sustained rotation here.
         if let pending {
             guard sample.ts - pending.second >= 0.215 else { return nil }
             self.pending = nil
-            let tail = (history.suffix(7) + [sample])[...]
-            guard let first = tail.first, first.ts - pending.second >= 0.07,
-                  meanSquare(tail, of: \.rotation) < 2 * 2 else { return nil }
+            let settled = history.drop { $0.ts - pending.second < 0.07 }
+            let tail = settled + [sample]
+            guard tail.count >= 5, meanSquare(tail, of: \.rotation) < 2 * 2 else { return nil }
             return pending.interval
         }
 
