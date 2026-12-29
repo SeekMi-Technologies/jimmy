@@ -160,7 +160,41 @@ public struct ExerciseBlock: Identifiable, Codable, Sendable, Equatable {
     }
 }
 
+/// Plans follow a calendar day wherever the user trains. Session timestamps stay absolute.
+struct ScheduledDay: Codable, Equatable, Sendable {
+    private let components: DateComponents
+
+    init(_ date: Date, calendar: Calendar = Calendar(identifier: .gregorian)) {
+        components = calendar.dateComponents([.year, .month, .day], from: date)
+    }
+
+    func date(in calendar: Calendar = Calendar(identifier: .gregorian)) -> Date? {
+        calendar.date(from: components)
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let components = try? container.decode(DateComponents.self) {
+            self.components = components
+        } else {
+            // Early journal builds saved local midnight as an absolute date.
+            let legacy = try container.decode(Date.self)
+            self.components = ScheduledDay(legacy).components
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(components)
+    }
+}
+
 public struct WorkoutPlan: Identifiable, Codable, Sendable, Equatable {
+    private var scheduledFor: ScheduledDay?
+    public var scheduledDate: Date? {
+        get { scheduledFor?.date() }
+        set { scheduledFor = newValue.map { ScheduledDay($0) } }
+    }
     public let id: UUID
     public var name: String
     public var blocks: [ExerciseBlock]
@@ -299,7 +333,24 @@ public struct WorkoutTimeline: Codable, Equatable, Sendable {
 }
 
 public enum HealthSaveStatus: String, Codable, Sendable {
-    case pending, saved, failed, unavailable
+    case pending, saved, failed, unavailable, localOnly, unverified, missing, verified
+}
+
+public struct SetLog: Codable, Sendable, Equatable {
+    public var reps: Int?
+    public var loadKg: Double
+
+    init(step: WorkoutStep) {
+        reps = step.kind == .reps ? step.targetReps ?? 10 : nil
+        loadKg = step.loadKg ?? 0
+    }
+
+    var label: String {
+        var parts = [String]()
+        if let reps { parts.append("\(reps) reps") }
+        if loadKg > 0 { parts.append("+\(loadKg.formatted()) kg") }
+        return parts.joined(separator: " · ")
+    }
 }
 
 public struct WorkoutSessionSummary: Identifiable, Codable, Sendable, Equatable {
@@ -316,6 +367,23 @@ public struct WorkoutSessionSummary: Identifiable, Codable, Sendable, Equatable 
     public let jsonlFileName: String?
     public let timeline: WorkoutTimeline?
     public var healthStatus: HealthSaveStatus?
+    public var plannedSteps: [WorkoutStep]?
+    public var setLogs: [UUID: SetLog]?
+    public var skippedSteps: Set<UUID>?
+
+    public var recordedSteps: [WorkoutStep] {
+        if let plannedSteps { return plannedSteps }
+        var seen = Set<UUID>()
+        return (timeline?.entries ?? []).compactMap { entry in
+            seen.insert(entry.step.id).inserted ? entry.step : nil
+        }
+    }
+
+    public var isTraining: Bool {
+        completedSets > 0 || timeline?.entries.contains {
+            $0.kind == .work && $0.duration > 0
+        } == true
+    }
 
     public init(
         id: UUID = UUID(),

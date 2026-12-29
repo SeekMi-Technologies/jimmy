@@ -176,6 +176,8 @@ public final class HeadGestureDetector {
     private var shakeStart: (time: TimeInterval, velocity: Double)?
     private var waitingForRelease = false
     private var quietSince: TimeInterval?
+    private var nodStartedAt: TimeInterval?
+    private var nodPrevious: IMUSample?
 
     public init(profile: GestureCalibrationProfile = .defaultAirPods4) {
         self.profile = profile
@@ -189,12 +191,43 @@ public final class HeadGestureDetector {
     }
 
     public func clearPendingGesture(at boundary: IMUSample? = nil) {
+        nodStartedAt = nil
+        nodPrevious = nil
         taps = RightEarTapDetector()
         shakeStart = nil
         quietSince = nil
         if let boundary, abs(boundary.rotation.dot(profile.shakeAxis)) >= profile.shakePeakThreshold * 0.45 {
             waitingForRelease = true
         }
+    }
+
+    /// One deliberate down-and-back pitch motion or a yaw reversal after a rest prompt.
+    enum RestAnswer { case start, extend }
+
+    func restAnswer(_ sample: IMUSample, allowShake: Bool) -> RestAnswer? {
+        if process(sample: sample, allowTap: false, allowShake: allowShake) == .shake { return .extend }
+        defer { nodPrevious = sample }
+        guard let previous = nodPrevious, sample.follows(previous) else {
+            nodStartedAt = nil
+            return nil
+        }
+        let pitch = sample.rotation.dot(profile.nodAxis)
+        let priorPitch = previous.rotation.dot(profile.nodAxis)
+        guard sample.rotation.magnitudeSquared - pitch * pitch < 1.6 * 1.6 else {
+            nodStartedAt = nil
+            return nil
+        }
+        if let start = nodStartedAt {
+            let elapsed = sample.ts - start
+            if elapsed > 0.65 { nodStartedAt = nil }
+            if (0.06...0.65).contains(elapsed), pitch > 1.45, priorPitch > 0.85 {
+                nodStartedAt = nil
+                return .start
+            }
+        } else if pitch < -1.8, priorPitch < -1.0 {
+            nodStartedAt = sample.ts
+        }
+        return nil
     }
 
     public func process(sample: IMUSample, allowTap: Bool, allowShake: Bool) -> HeadGestureEvent? {

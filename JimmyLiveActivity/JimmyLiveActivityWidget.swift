@@ -85,7 +85,7 @@ private struct WorkoutBanner: View {
                             .buttonStyle(.bordered)
                         }
                         Button(intent: WorkoutCardIntent(action, version: version)) {
-                            Text(action.title)
+                            Text(action == .complete && state.targetReps != nil ? "Done · " + state.targetBadge : action.title)
                                 .foregroundStyle(.black)
                                 .frame(maxWidth: .infinity)
                         }

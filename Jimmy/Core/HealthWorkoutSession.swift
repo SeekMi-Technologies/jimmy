@@ -14,6 +14,7 @@ public protocol WorkoutSessionControlling: AnyObject {
     func reconcile()
     func end()
     func save(id: UUID, timeline: WorkoutTimeline) async throws -> HealthSaveStatus
+    func verify(id: UUID, timeline: WorkoutTimeline) async throws -> HealthSaveStatus
 }
 
 /// One iPhone session spans READY, all sets, and all inter-set breaks.
@@ -117,13 +118,33 @@ final class HealthWorkoutSession: NSObject, WorkoutSessionControlling, HKWorkout
             ])
             try await builder.addWorkoutEvents(Self.events(for: timeline))
             try await builder.endCollection(at: timeline.endedAt)
-            // When locked, finishWorkout can succeed without returning the sample.
-            _ = try await builder.finishWorkout()
-            return .saved
+            // HealthKit may accept a write without returning a readable sample while locked.
+            guard let result = try await builder.finishWorkout() else { return .unverified }
+            return Self.matches(result, timeline: timeline) ? .verified : .unverified
         } catch {
             builder.discardWorkout()
             throw error
         }
+    }
+
+    private static func matches(_ workout: HKWorkout, timeline: WorkoutTimeline) -> Bool {
+        let paused = timeline.entries.filter { $0.kind == .paused }.reduce(0) { $0 + $1.duration }
+        return abs(workout.startDate.timeIntervalSince(timeline.startedAt)) < 1
+            && abs(workout.endDate.timeIntervalSince(timeline.endedAt)) < 1
+            && abs(workout.duration - (timeline.duration - paused)) < 1
+    }
+
+    func verify(id: UUID, timeline: WorkoutTimeline) async throws -> HealthSaveStatus {
+        guard UIApplication.shared.isProtectedDataAvailable else { return .unverified }
+        guard store.authorizationStatus(for: workout) == .sharingAuthorized else { return .unverified }
+        // Only inspect this app's own write. A missing sample never triggers an automatic re-insert.
+        let predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
+            HKQuery.predicateForObjects(from: HKSource.default()),
+            HKQuery.predicateForObjects(withMetadataKey: HKMetadataKeySyncIdentifier, allowedValues: [id.uuidString])
+        ])
+        let query = HKSampleQueryDescriptor(predicates: [.workout(predicate)], sortDescriptors: [], limit: 1)
+        guard let sample = try await query.result(for: store).first else { return .missing }
+        return Self.matches(sample, timeline: timeline) ? .verified : .unverified
     }
 
     static func events(for timeline: WorkoutTimeline) -> [HKWorkoutEvent] {
