@@ -48,6 +48,18 @@ struct GestureCalibrationTests {
         #expect(abs(interval - 0.16) < 0.001)
     }
 
+    @Test func noisyRecordingCannotRaiseDefaultLimits() throws {
+        var samples = lightPair(scale: 3)
+        for index in samples.indices where index != 18 && index != 29 {
+            let sign = index.isMultiple(of: 2) ? 1.0 : -1.0
+            samples[index] = IMUSample(ts: samples[index].ts, pitch: 0, roll: 0, yaw: 0,
+                                       rx: 0, ry: 0, rz: sign * 0.06, gx: 0, gy: -1, gz: 0,
+                                       ax: sign * 0.012, ay: 0, az: 0, label: "calibration", sensorLocation: .right)
+        }
+        let profile = try TapCalibration.fit(samples, preserving: .defaultAirPods4)
+        #expect(profile.tapSensitivity == TapSensitivity.standard)
+    }
+
     @Test func lightPairMustStandOutFromOngoingMotion() throws {
         let profile = try TapCalibration.fit(lightPair(), preserving: .defaultAirPods4)
         let detector = HeadGestureDetector(profile: profile)

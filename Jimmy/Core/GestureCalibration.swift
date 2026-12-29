@@ -112,7 +112,7 @@ enum TapCalibration {
             let medianNoise = noise.map { $0[keyPath: key] }.sorted()[noise.count / 2]
             guard weakerPeak > 6 * medianNoise else { throw Failure.unclear }
             // A hard calibration tap shouldn't force the user to keep tapping hard.
-            return max(5 * medianNoise, min(ceiling, 0.65 * weakerPeak))
+            return min(ceiling, max(5 * medianNoise, 0.65 * weakerPeak))
         }
 
         var fitted = profile
