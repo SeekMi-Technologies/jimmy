@@ -30,6 +30,7 @@ public final class AudioKeepAliveEngine: NSObject {
     private var silentSourceNode: AVAudioSourceNode?
     private let synthesizer = AVSpeechSynthesizer()
     private var isEngineConfigured = false
+    private var chimes: [ChimeKind: AVAudioPCMBuffer] = [:]
     private var isDucking = false
     private var duckReleaseTask: Task<Void, Never>?
 
@@ -48,6 +49,11 @@ public final class AudioKeepAliveEngine: NSObject {
         do {
             try configureBaseAudioSession(duckOthers: false)
             try configureEngineIfNeeded()
+            if chimes.isEmpty {
+                for kind in [ChimeKind.confirm, .setDone, .undo, .countdownTick] {
+                    chimes[kind] = makeChimeBuffer(kind: kind)
+                }
+            }
             if !engine.isRunning {
                 try engine.start()
             }
@@ -80,7 +86,7 @@ public final class AudioKeepAliveEngine: NSObject {
         if !isKeepAliveRunning || !engine.isRunning {
             startKeepAlive()
         }
-        guard engine.isRunning, let buffer = makeChimeBuffer(kind: kind) else { return }
+        guard engine.isRunning, let buffer = chimes[kind] else { return }
         if !chimePlayer.isPlaying {
             chimePlayer.play()
         }

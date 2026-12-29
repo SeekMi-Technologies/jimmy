@@ -2,7 +2,9 @@ import CoreMotion
 import Foundation
 
 public enum MockGestureScript: String, CaseIterable, Sendable {
-    case nod = "Nod (Yes)"
+    case still = "Hold Still (2s)"
+    case nod = "Single Nod"
+    case doubleTap = "Double Tap"
     case shake = "Shake (No)"
     case musicVibe = "Music Vibe (Bob)"
 }
@@ -84,6 +86,12 @@ public final class HeadphoneMotionEngine: NSObject {
             let ax = motion.userAcceleration.x
             let ay = motion.userAcceleration.y
             let az = motion.userAcceleration.z
+            // Core Motion can switch the source ear during a single recording.
+            let sensorLocation: IMUSample.SensorLocation = switch motion.sensorLocation {
+            case .headphoneLeft: .left
+            case .headphoneRight: .right
+            default: .unknown
+            }
 
             Task { @MainActor [weak owner] in
                 guard let owner else { return }
@@ -103,7 +111,8 @@ public final class HeadphoneMotionEngine: NSObject {
                     ay: ay,
                     az: az,
                     label: meta.label,
-                    setIndex: meta.setIndex
+                    setIndex: meta.setIndex,
+                    sensorLocation: sensorLocation
                 )
                 owner.recordRateAndEmit(sample)
             }
@@ -153,7 +162,8 @@ public final class HeadphoneMotionEngine: NSObject {
                     ay: frame.ay,
                     az: frame.az,
                     label: meta.label,
-                    setIndex: meta.setIndex
+                    setIndex: meta.setIndex,
+                    sensorLocation: frame.sensorLocation ?? .unknown
                 )
                 self.recordRateAndEmit(labeled)
                 try? await Task.sleep(for: .milliseconds(20))
@@ -183,7 +193,13 @@ public final class HeadphoneMotionEngine: NSObject {
         var result: [IMUSample] = []
         var ts = startTs
 
-        func appendSamples(count: Int, rxAt: (Int) -> Double = { _ in 0 }, rzAt: (Int) -> Double = { _ in 0 }, tag: String) {
+        func appendSamples(
+            count: Int,
+            axAt: (Int) -> Double = { _ in 0 },
+            rxAt: (Int) -> Double = { _ in 0 },
+            rzAt: (Int) -> Double = { _ in 0 },
+            tag: String
+        ) {
             for i in 0..<count {
                 let rx = rxAt(i)
                 let rz = rzAt(i)
@@ -199,11 +215,12 @@ public final class HeadphoneMotionEngine: NSObject {
                         gx: 0,
                         gy: -1.0,
                         gz: 0,
-                        ax: 0,
+                        ax: axAt(i),
                         ay: 0,
                         az: 0,
                         label: label ?? tag,
-                        setIndex: setIndex
+                        setIndex: setIndex,
+                        sensorLocation: .right
                     )
                 )
                 ts += dt
@@ -222,14 +239,28 @@ public final class HeadphoneMotionEngine: NSObject {
         }
 
         switch script {
+        case .still:
+            appendSamples(
+                count: 110,
+                rxAt: { i in sin(Double(i) * 0.4) * 0.03 },
+                rzAt: { i in cos(Double(i) * 0.3) * 0.03 },
+                tag: "still"
+            )
         case .nod:
             appendSamples(count: 8, tag: "nod")
             appendNodPulse(tag: "nod")
-            appendSamples(count: 30, tag: "nod") // 0.60s trailing stillness confirms isolated single-nod
+            appendSamples(count: 24, tag: "nod")
+        case .doubleTap:
+            appendSamples(
+                count: 50,
+                axAt: { $0 == 14 || $0 == 25 ? 0.55 : 0 },
+                rzAt: { $0 == 14 || $0 == 25 ? 1.8 : 0 },
+                tag: "double_tap"
+            )
         case .shake:
             appendSamples(count: 8, tag: "shake")
             appendShakePulse(tag: "shake")
-            appendSamples(count: 12, tag: "shake")
+            appendSamples(count: 20, tag: "shake")
         case .musicVibe:
             // 6 rhythmic head-bobs spaced ~0.46s apart (130 BPM)
             for _ in 0..<6 {

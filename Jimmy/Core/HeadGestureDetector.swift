@@ -1,6 +1,10 @@
 import Foundation
 
 public struct IMUSample: Codable, Sendable, Equatable {
+    public enum SensorLocation: String, Codable, Sendable {
+        case left, right, unknown
+    }
+
     public let ts: Double
     public let pitch: Double
     public let roll: Double
@@ -16,6 +20,8 @@ public struct IMUSample: Codable, Sendable, Equatable {
     public let az: Double
     public let label: String
     public let setIndex: Int
+    /// Older JSONL recordings omit this field. New samples use unknown when no ear is identified.
+    public let sensorLocation: SensorLocation?
 
     public init(
         ts: Double,
@@ -32,7 +38,8 @@ public struct IMUSample: Codable, Sendable, Equatable {
         ay: Double,
         az: Double,
         label: String,
-        setIndex: Int = 0
+        setIndex: Int = 0,
+        sensorLocation: SensorLocation = .unknown
     ) {
         self.ts = ts
         self.pitch = pitch
@@ -49,227 +56,200 @@ public struct IMUSample: Codable, Sendable, Equatable {
         self.az = az
         self.label = label
         self.setIndex = setIndex
+        self.sensorLocation = sensorLocation
     }
 
     public var csvRow: String {
         String(
-            format: "%.4f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%@,%d",
-            ts, pitch, roll, yaw, rx, ry, rz, gx, gy, gz, ax, ay, az, label, setIndex
+            format: "%.4f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%@,%d,%@",
+            ts, pitch, roll, yaw, rx, ry, rz, gx, gy, gz, ax, ay, az, label, setIndex,
+            (sensorLocation ?? .unknown).rawValue
         )
     }
 
-    public static let csvHeader = "ts,pitch,roll,yaw,rx,ry,rz,gx,gy,gz,ax,ay,az,label,set_index"
+    public static let csvHeader = "ts,pitch,roll,yaw,rx,ry,rz,gx,gy,gz,ax,ay,az,label,set_index,sensor_location"
 }
 
 public enum HeadGestureEvent: Equatable, Sendable {
-    case nod
+    case doubleTap(interval: TimeInterval)
     case shake
 }
 
-public struct HeadGestureConfig: Sendable, Equatable {
-    /// Minimum pitch angular velocity (rad/s) for a deliberate downward nod (calibrated on AirPods 4 @ 50Hz).
-    public var nodPeakThreshold: Double = 1.35
-    /// Maximum cross-axis yaw/roll velocity (rad/s) during a gentle nod pulse.
-    public var nodMaxCrossAxis: Double = 1.2
-    /// Biphasic reversal window for a single nod (down then up) in seconds.
-    public var nodReversalWindow: Double = 0.45
-    /// Minimum gap between distinct nod pulses to avoid double-counting one nod.
-    public var nodMinPulseGap: Double = 0.18
-    /// Brief settle period after a nod's return swing before enforcing multi-axis stillness.
-    public var isolatedNodSettleSeconds: Double = 0.16
-    /// Quiet period after an isolated nod to confirm it is not rhythmic music-vibe head bobbing (rejects >=90 BPM).
-    public var isolatedNodConfirmSilence: Double = 0.58
-    /// Maximum angular velocity (rad/s) on any axis allowed during isolated-nod confirmation stillness.
-    public var isolatedNodStillnessMaxRate: Double = 1.8
-    /// Lookback window in which a prior nod pulse marks continuous rhythmic head-bobbing.
-    public var vibeLookbackSeconds: Double = 3.0
-    /// Minimum yaw (`rz`) angular velocity (rad/s) for a crisp left-right shake pulse (AirPods 4).
-    public var shakePeakThreshold: Double = 2.2
-    /// Maximum cross-axis pitch (`rx`) velocity (rad/s) during a gentle shake pulse.
-    public var shakeMaxCrossAxis: Double = 1.6
-    /// Reversal window for left-right shake in seconds.
-    public var shakeReversalWindow: Double = 0.55
-    /// Cooldown after emitting a gesture to prevent duplicate fires.
-    public var cooldownSeconds: Double = 0.65
+extension IMUSample {
+    func follows(_ previous: IMUSample) -> Bool {
+        sensorLocation == previous.sensorLocation && (0.001...0.030).contains(ts - previous.ts)
+    }
 
-    public init() {}
+    var rotation: Vec3 { Vec3(x: rx, y: ry, z: rz) }
+    var acceleration: Vec3 { Vec3(x: ax, y: ay, z: az) }
 }
 
-/// Detects two simple, universal AirPods head gestures:
-/// - `.nod` (Yes / Advance): isolated directional single nod (DOWN -> UP + brief stillness),
-///   automatically rejecting rhythmic music-vibe head bobbing.
-/// - `.shake` (No / Undo / Skip): crisp left-right yaw (`rz`) reversal.
-public final class HeadGestureDetector: @unchecked Sendable {
-    public var config: HeadGestureConfig
+/// Detect local impacts on the streaming right AirPod, independently of head orientation.
+private struct RightEarTapDetector {
+    private var history: [IMUSample] = []
+    private var lastImpact: TimeInterval?
+    private var firstTap: TimeInterval?
+    private var pending: (second: TimeInterval, interval: TimeInterval)?
 
-    private var nodPhaseSign: Int = 0
-    private var nodPhaseStartTs: Double = -10
-    private var shakePhaseSign: Int = 0
-    private var shakePhaseStartTs: Double = -10
+    var isTrackingTap: Bool { firstTap != nil || pending != nil }
 
-    private var recentNodPulseTimestamps: [Double] = []
-    private var pendingNodTs: Double?
-    private var lastEmittedTs: Double = -10
-    private var lastShakeEmittedTs: Double = -10
-
-    public init(config: HeadGestureConfig = HeadGestureConfig()) {
-        self.config = config
-    }
-
-    /// Clears any in-flight nod confirmation without erasing shake cooldown or rhythmic-bobbing history.
-    public func clearPendingNod() {
-        nodPhaseSign = 0
-        nodPhaseStartTs = -10
-        pendingNodTs = nil
-    }
-
-    public func reset() {
-        nodPhaseSign = 0
-        nodPhaseStartTs = -10
-        shakePhaseSign = 0
-        shakePhaseStartTs = -10
-        recentNodPulseTimestamps.removeAll()
-        pendingNodTs = nil
-        lastEmittedTs = -10
-        lastShakeEmittedTs = -10
-    }
-
-    public func process(
-        sample: IMUSample,
-        allowNod: Bool,
-        allowShake: Bool
-    ) -> HeadGestureEvent? {
-        let ts = sample.ts
-        recentNodPulseTimestamps.removeAll { ts - $0 > config.vibeLookbackSeconds }
-
-        if !allowNod {
-            pendingNodTs = nil
+    mutating func process(_ sample: IMUSample, profile: GestureCalibrationProfile) -> TimeInterval? {
+        let window = profile.tapWindow
+        guard sample.sensorLocation == .right else { return nil }
+        if let firstTap, sample.ts - firstTap > window.upperBound {
+            self.firstTap = nil
+        }
+        defer {
+            history.append(sample)
+            if history.count > 60 { history.removeFirst() }
+        }
+        // At 50 Hz the settling window normally spans eight samples.
+        // Removing or reseating the bud tends to produce sustained rotation here.
+        if let pending {
+            guard sample.ts - pending.second >= 0.215 else { return nil }
+            self.pending = nil
+            let settled = history.drop { $0.ts - pending.second < 0.07 }
+            let tail = settled + [sample]
+            guard tail.count >= 5, meanSquare(tail, of: \.rotation) < 2 * 2 else { return nil }
+            guard hasDistinctPeaks(first: pending.second - pending.interval, second: pending.second, end: sample)
+            else { return nil }
+            return pending.interval
         }
 
-        // 1. Left-right shake (rz axis on AirPods 4).
-        if allowShake && (ts - lastShakeEmittedTs >= config.cooldownSeconds) {
-            if let shakeEvent = detectShake(sample: sample) {
-                lastShakeEmittedTs = ts
-                lastEmittedTs = ts
-                nodPhaseSign = 0
-                pendingNodTs = nil
-                return shakeEvent
-            }
-        } else {
-            shakePhaseSign = 0
-        }
+        guard let previous = history.last,
+              sample.ts - (lastImpact ?? -.infinity) > 0.14 else { return nil }
+        let impact = TapImpact(sample, previous: previous, earlier: history.dropLast().last)
+        let limit = profile.tapSensitivity ?? .standard
+        guard impact.acceleration > limit.acceleration, impact.rotation > limit.rotation else { return nil }
+        lastImpact = sample.ts
 
-        // 2. Directional nod pulse (DOWN rx <= -threshold -> UP rx >= threshold * 0.72).
-        if detectNodPulse(sample: sample) {
-            if let lastPulse = recentNodPulseTimestamps.last, (ts - lastPulse) < config.nodMinPulseGap {
+        if let firstTap, window.contains(sample.ts - firstTap) {
+            let between = history.drop { $0.ts - firstTap < 0.075 }
+            if between.count >= 3, meanSquare(between, of: \.acceleration) < 0.15 * 0.15 {
+                pending = (sample.ts, sample.ts - firstTap)
+                self.firstTap = nil
                 return nil
-            }
-
-            // Do not pollute rhythmic-bobbing history with a nod that falls inside post-shake cooldown.
-            if ts - lastShakeEmittedTs < config.cooldownSeconds {
-                return nil
-            }
-
-            let priorPulses = recentNodPulseTimestamps
-            recentNodPulseTimestamps.append(ts)
-
-            // Any 2nd pulse while a nod is pending means continuous bobbing -> cancel.
-            if pendingNodTs != nil {
-                pendingNodTs = nil
-                return nil
-            }
-
-            // If a nod pulse already occurred within the lookback window, treat as rhythmic head-bobbing.
-            guard priorPulses.isEmpty else {
-                return nil
-            }
-
-            guard allowNod, ts - lastEmittedTs >= config.cooldownSeconds else {
-                return nil
-            }
-
-            pendingNodTs = ts
-            return nil
-        }
-
-        // 3. Confirm pending isolated single-nod once head settles still without continued swaying.
-        if allowNod, let armedTs = pendingNodTs {
-            let elapsed = ts - armedTs
-            let peakMotion = max(abs(sample.rx), max(abs(sample.ry), abs(sample.rz)))
-            if elapsed >= config.isolatedNodSettleSeconds &&
-                (nodPhaseSign != 0 || peakMotion > config.isolatedNodStillnessMaxRate) {
-                pendingNodTs = nil
-                return nil
-            }
-            if elapsed >= config.isolatedNodConfirmSilence {
-                pendingNodTs = nil
-                lastEmittedTs = ts
-                recentNodPulseTimestamps.removeAll()
-                return .nod
             }
         }
-
+        // Rotation can precede the acceleration spike by one frame.
+        let baseline = history.dropLast().suffix(10)
+        firstTap = nil
+        if baseline.count == 10,
+           meanSquare(baseline, of: \.acceleration) < 0.12 * 0.12,
+           meanSquare(baseline, of: \.rotation) < 0.8 * 0.8 {
+            firstTap = sample.ts
+        }
         return nil
     }
 
-    private func detectNodPulse(sample: IMUSample) -> Bool {
-        let ts = sample.ts
-        let rx = sample.rx
-        let crossAxis = max(abs(sample.ry), abs(sample.rz))
-
-        if crossAxis > max(config.nodMaxCrossAxis, abs(rx) * 0.55) {
-            nodPhaseSign = 0
-            return false
+    /// Light taps must stand out from motion both around and between the impacts.
+    private func hasDistinctPeaks(first: TimeInterval, second: TimeInterval, end: IMUSample) -> Bool {
+        let curve = TapImpact.curve(history + [end])
+        func peak(at time: TimeInterval) -> Double {
+            curve.filter { abs($0.time - time) < 0.045 }.map(\.strength).max() ?? 0
         }
-
-        if nodPhaseSign != 0 && (ts - nodPhaseStartTs) > config.nodReversalWindow {
-            nodPhaseSign = 0
+        func median(from start: TimeInterval, to stop: TimeInterval) -> Double {
+            let values = curve.filter { $0.time >= start && $0.time <= stop }.map(\.strength).sorted()
+            return values.isEmpty ? .infinity : values[values.count / 2]
         }
+        let weaker = min(peak(at: first), peak(at: second))
+        // Strength is the product of two changes. Compare with 6x the baseline
+        // and 2.5x the ring-down noise on the geometric-mean scale.
+        return weaker > 36 * median(from: first - 0.24, to: first - 0.035)
+            && weaker > 6.25 * median(from: first + 0.075, to: second - 0.035)
+            && weaker > 6.25 * median(from: second + 0.07, to: end.ts)
+    }
 
-        if nodPhaseSign == 0 {
-            if rx <= -config.nodPeakThreshold {
-                nodPhaseSign = -1
-                nodPhaseStartTs = ts
-            }
-            return false
-        } else {
-            let oppositeThreshold = config.nodPeakThreshold * 0.72
-            if rx >= oppositeThreshold {
-                nodPhaseSign = 0
-                return true
-            }
-            return false
+    private func meanSquare(_ samples: ArraySlice<IMUSample>, of path: KeyPath<IMUSample, Vec3>) -> Double {
+        samples.reduce(0) { $0 + $1[keyPath: path].magnitudeSquared } / Double(samples.count)
+    }
+}
+
+public final class HeadGestureDetector {
+    public var profile: GestureCalibrationProfile {
+        didSet { reset() }
+    }
+
+    private var taps = RightEarTapDetector()
+    private var previous: IMUSample?
+    private var blockedUntil: TimeInterval = -.infinity
+    private var shakeStart: (time: TimeInterval, velocity: Double)?
+    private var waitingForRelease = false
+    private var quietSince: TimeInterval?
+
+    public init(profile: GestureCalibrationProfile = .defaultAirPods4) {
+        self.profile = profile
+    }
+
+    public func reset() {
+        previous = nil
+        blockedUntil = -.infinity
+        waitingForRelease = false
+        clearPendingGesture()
+    }
+
+    public func clearPendingGesture(at boundary: IMUSample? = nil) {
+        taps = RightEarTapDetector()
+        shakeStart = nil
+        quietSince = nil
+        if let boundary, abs(boundary.rotation.dot(profile.shakeAxis)) >= profile.shakePeakThreshold * 0.45 {
+            waitingForRelease = true
         }
     }
 
-    private func detectShake(sample: IMUSample) -> HeadGestureEvent? {
-        let ts = sample.ts
-        let rz = sample.rz
-        let absRx = abs(sample.rx)
-
-        if absRx > max(config.shakeMaxCrossAxis, abs(rz) * 0.55) {
-            shakePhaseSign = 0
-            return nil
+    public func process(sample: IMUSample, allowTap: Bool, allowShake: Bool) -> HeadGestureEvent? {
+        if let previous, !sample.follows(previous) {
+            // A gap invalidates a partial gesture, but cannot prove a shake ended.
+            clearPendingGesture()
+            self.previous = nil
+        }
+        let prior = previous
+        previous = sample
+        guard sample.ts >= blockedUntil else { return nil }
+        if allowTap {
+            if let interval = taps.process(sample, profile: profile) {
+                clearPendingGesture()
+                // Settling already takes ~220 ms. Allow a fresh baseline for pairs a second apart.
+                blockedUntil = sample.ts + 0.30
+                return .doubleTap(interval: interval)
+            }
+            // A shell impact can also rotate the bud. Never use that motion to skip.
+            if taps.isTrackingTap {
+                shakeStart = nil
+                return nil
+            }
+        } else {
+            taps = RightEarTapDetector()
         }
 
-        if shakePhaseSign != 0 && (ts - shakePhaseStartTs) > config.shakeReversalWindow {
-            shakePhaseSign = 0
-        }
-
-        if shakePhaseSign == 0 {
-            if abs(rz) >= config.shakePeakThreshold {
-                shakePhaseSign = rz > 0 ? 1 : -1
-                shakePhaseStartTs = ts
+        let yaw = sample.rotation.dot(profile.shakeAxis)
+        if waitingForRelease {
+            if abs(yaw) >= profile.shakePeakThreshold * 0.20 {
+                quietSince = nil
+            } else if let quietSince {
+                if sample.ts - quietSince >= 0.10 { waitingForRelease = false }
+            } else {
+                quietSince = sample.ts
             }
             return nil
-        } else {
-            let oppositeThreshold = config.shakePeakThreshold * 0.72
-            if (shakePhaseSign == 1 && rz <= -oppositeThreshold) ||
-               (shakePhaseSign == -1 && rz >= oppositeThreshold) {
-                shakePhaseSign = 0
+        }
+        guard allowShake, abs(sample.rotation.dot(profile.nodAxis)) <= max(profile.shakeMaxCrossAxis, abs(yaw) * 0.55) else {
+            shakeStart = nil
+            return nil
+        }
+        // An isolated impact can have a large yaw component. Require sustained motion
+        // before accepting the reversal as a skip.
+        if let start = shakeStart, sample.ts - start.time <= 0.55 {
+            if yaw * start.velocity < 0, abs(yaw) >= profile.shakePeakThreshold * 0.72 {
+                clearPendingGesture()
+                waitingForRelease = true
                 return .shake
             }
-            return nil
+        } else if let prior, abs(yaw) >= profile.shakePeakThreshold,
+                  yaw * prior.rotation.dot(profile.shakeAxis) > 0,
+                  abs(prior.rotation.dot(profile.shakeAxis)) > profile.shakePeakThreshold * 0.45 {
+            shakeStart = (sample.ts, yaw)
         }
+        return nil
     }
 }

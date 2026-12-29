@@ -13,163 +13,104 @@ struct JimmyLiveActivityBundle: WidgetBundle {
 struct JimmyLiveActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: JimmyActivityAttributes.self) { context in
-            LockScreenBannerView(state: context.state)
-                .activityBackgroundTint(.black.opacity(0.88))
+            WorkoutBanner(state: context.state)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .activityBackgroundTint(.black.opacity(0.9))
                 .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
-            DynamicIsland {
-                DynamicIslandExpandedRegion(.leading) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(context.state.exerciseName)
-                            .font(.headline)
-                            .lineLimit(1)
-                        Text("\(context.state.setBadge) · \(context.state.phase.displayTitle)")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                DynamicIslandExpandedRegion(.trailing) {
-                    Text(context.state.timerDisplay)
-                        .font(.title3.monospacedDigit().bold())
-                        .foregroundStyle(accentColor(for: context.state.phase))
-                }
+            let state = context.state
+            return DynamicIsland {
                 DynamicIslandExpandedRegion(.bottom) {
-                    HStack {
-                        if let reason = context.state.pauseReason {
-                            Label(reason.displayTitle, systemImage: "pause.circle.fill")
-                                .font(.caption)
-                                .foregroundStyle(.orange)
-                        } else if context.state.phase == .ready {
-                            Label("Nod to Start · Shake to Skip", systemImage: "airpods.gen4")
-                                .font(.caption2)
-                                .foregroundStyle(.green)
-                        } else if context.state.phase == .active {
-                            Label("Nod when done", systemImage: "airpods.gen4")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        } else {
-                            Text("Jimmy")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        if context.state.phase == .rest || context.state.phase == .ready {
-                            Button(intent: AddRestTimeIntent(minutes: 1)) {
-                                Text("+1m")
-                                    .font(.caption.bold())
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(.white.opacity(0.18))
-                                    .foregroundStyle(.white)
-                                    .clipShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        Button(intent: AdvanceWorkoutIntent()) {
-                            Text(context.state.primaryActionLabel)
-                                .font(.caption.bold())
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background(accentColor(for: context.state.phase))
-                                .foregroundStyle(.black)
-                                .clipShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                    }
+                    WorkoutBanner(state: state)
                 }
             } compactLeading: {
-                Text(context.state.setBadge)
-                    .font(.caption2.monospacedDigit().bold())
-                    .foregroundStyle(accentColor(for: context.state.phase))
+                HStack(spacing: 4) {
+                    Image(systemName: state.symbol)
+                    if state.phase != .completed {
+                        Text(state.shortSet ?? state.setBadge)
+                    }
+                }
+                .font(.caption.bold())
+                .foregroundStyle(state.color)
             } compactTrailing: {
-                Text(context.state.timerDisplay)
-                    .font(.caption2.monospacedDigit().bold())
+                WorkoutMetric(state: state)
+                    .font(.system(.caption, design: .rounded).monospacedDigit().bold())
+                    .frame(width: 54, alignment: .trailing)
+                    .multilineTextAlignment(.trailing)
+                    .foregroundStyle(state.color)
             } minimal: {
-                Image(systemName: "figure.strengthtraining.traditional")
-                    .foregroundStyle(accentColor(for: context.state.phase))
+                Image(systemName: state.symbol).foregroundStyle(state.color)
             }
-        }
-    }
-
-    private func accentColor(for phase: WorkoutPhase) -> Color {
-        switch phase {
-        case .active: return .green
-        case .rest: return .cyan
-        case .ready: return .yellow
-        case .paused: return .orange
-        case .completed, .idle: return .white
         }
     }
 }
 
-private struct LockScreenBannerView: View {
+private struct WorkoutBanner: View {
     let state: JimmyActivityAttributes.ContentState
 
     var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(state.exerciseName)
-                        .font(.headline)
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                    Text(state.setBadge)
-                        .font(.caption2.monospacedDigit().bold())
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(.white.opacity(0.18))
-                        .foregroundStyle(.white)
-                        .clipShape(Capsule())
+        VStack(alignment: .leading, spacing: 7) {
+            Text(state.title)
+                .font(.headline)
+                .lineLimit(2)
+                .minimumScaleFactor(0.7)
+                .fixedSize(horizontal: false, vertical: true)
+            if let action = state.phase.primaryAction {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(state.phase.displayTitle.uppercased())
+                            .foregroundStyle(state.color)
+                            .font(.caption.bold())
+                        Text(state.detail)
+                            .foregroundStyle(.secondary)
+                            .font(.subheadline)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
+                    Spacer(minLength: 0)
+                    WorkoutMetric(state: state)
+                        .font(.system(.title, design: .rounded).bold().monospacedDigit())
+                        .multilineTextAlignment(.trailing)
+                        .frame(width: 116, alignment: .trailing)
                 }
-                Text(subtitleText)
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.75))
+                WorkoutProgress(state: state)
+                if let version = state.version {
+                    HStack(spacing: 10) {
+                        if state.canAddRest {
+                            Button(intent: WorkoutCardIntent(.addMinute, version: version)) {
+                                Text(WorkoutAction.addMinute.title)
+                                    .frame(minWidth: 64)
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                        Button(intent: WorkoutCardIntent(action, version: version)) {
+                            Text(action.title)
+                                .foregroundStyle(.black)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(state.color)
+                    }
+                    .font(.subheadline.bold())
+                }
             }
-
-            Spacer()
-
-            Text(state.timerDisplay)
-                .font(.title3.monospacedDigit().bold())
-                .foregroundStyle(timerColor)
-
-            Button(intent: AdvanceWorkoutIntent()) {
-                Text(state.primaryActionLabel)
-                    .font(.caption.bold())
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(timerColor)
-                    .foregroundStyle(.black)
-                    .clipShape(Capsule())
-            }
-            .buttonStyle(.plain)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .foregroundStyle(.white)
+        .environment(\.colorScheme, .dark)
     }
+}
 
-    private var subtitleText: String {
-        if let reason = state.pauseReason {
-            return "Paused · \(reason.displayTitle)"
-        }
-        switch state.phase {
-        case .ready:
-            return "Ready · Nod to start"
-        case .active:
-            return state.targetBadge.isEmpty ? "Active · Nod when done" : "Active · \(state.targetBadge)"
-        case .rest:
-            return "Rest"
-        default:
-            return state.phase.displayTitle
-        }
-    }
-
-    private var timerColor: Color {
-        switch state.phase {
-        case .active: return .green
-        case .rest: return .cyan
-        case .ready: return .yellow
-        case .paused: return .orange
-        case .completed, .idle: return .white
+private extension JimmyActivityAttributes.ContentState {
+    var symbol: String {
+        switch phase {
+        case .active: "figure.strengthtraining.traditional"
+        case .rest: "timer"
+        case .ready: "play.fill"
+        case .paused: "pause.fill"
+        case .completed: "checkmark"
+        case .idle: "circle"
         }
     }
 }

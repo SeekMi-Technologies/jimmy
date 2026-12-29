@@ -39,7 +39,8 @@ final class JimmySimulatorE2EUITests: XCTestCase {
         addedPullUp.tap()
         let decrementSets = app.steppers.firstMatch.buttons["Decrement"]
         XCTAssertTrue(decrementSets.waitForExistence(timeout: 3))
-        decrementSets.tap()
+        // Leave Weighted Pull-Up at 2 sets so Set 1->2 tests REST countdown & End Rest Early,
+        // and Set 2->Bodyweight Squat tests free exercise transition (no rest countdown).
         decrementSets.tap()
         app.buttons["Done"].tap()
 
@@ -69,54 +70,51 @@ final class JimmySimulatorE2EUITests: XCTestCase {
         app.buttons["Start Workout"].tap()
         XCTAssertTrue(app.staticTexts["READY"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Weighted Pull-Up"].exists)
-        XCTAssertTrue(app.staticTexts["Nod to Start · Shake to Skip"].exists)
         saveScreenshot(app: app, name: "04-active-workout-ready")
 
-        // 4. Open Debug sheet on top of ActiveWorkoutView -> trigger 50Hz mock Nod (Yes) -> ACTIVE
+        // 4. Open Debug sheet on top of ActiveWorkoutView -> trigger 50Hz mock Double Tap -> ACTIVE
         app.buttons["Debug"].tap()
-        let nodButton = app.buttons["Nod (Yes)"]
-        XCTAssertTrue(nodButton.waitForExistence(timeout: 3))
-        nodButton.tap()
-        // Wait ~1.2s for 50Hz mock nod (0.88s) to stream and confirm isolated nod
-        Thread.sleep(forTimeInterval: 1.5)
-        app.buttons["Done"].tap()
+        let doubleTapButton = app.buttons["Double Tap"]
+        XCTAssertTrue(doubleTapButton.waitForExistence(timeout: 3))
+        doubleTapButton.tap()
+        Thread.sleep(forTimeInterval: 1.4)
+        app.navigationBars["Debug & Hardware"].buttons["Done"].tap()
 
         XCTAssertTrue(app.staticTexts["ACTIVE"].waitForExistence(timeout: 3))
-        // Reps set must show Elapsed, NOT a countdown
+        // Reps show the target.
         XCTAssertFalse(app.staticTexts["Time Remaining"].exists)
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Elapsed")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", " reps")).firstMatch.exists)
         saveScreenshot(app: app, name: "05-active-reps-no-countdown")
 
-        // 5. Wait past 3.5s active guard -> trigger Music Vibe (Bob) -> MUST remain ACTIVE
-        Thread.sleep(forTimeInterval: 3.8)
+        // 5. Trigger Double Tap -> REST countdown immediately
         app.buttons["Debug"].tap()
-        let vibeButton = app.buttons["Music Vibe (Bob)"]
-        XCTAssertTrue(vibeButton.waitForExistence(timeout: 3))
-        vibeButton.tap()
-        Thread.sleep(forTimeInterval: 2.8)
-        app.buttons["Done"].tap()
-        XCTAssertTrue(app.staticTexts["ACTIVE"].exists, "Rhythmic music bobbing must not complete set")
-
-        // 6. Wait for 3s lookback to clear -> trigger isolated Nod (Yes) -> REST countdown
-        Thread.sleep(forTimeInterval: 3.3)
-        app.buttons["Debug"].tap()
-        XCTAssertTrue(nodButton.waitForExistence(timeout: 3))
-        nodButton.tap()
+        XCTAssertTrue(doubleTapButton.waitForExistence(timeout: 3))
+        doubleTapButton.tap()
         Thread.sleep(forTimeInterval: 1.4)
-        app.buttons["Done"].tap()
+        app.navigationBars["Debug & Hardware"].buttons["Done"].tap()
 
         XCTAssertTrue(app.staticTexts["REST"].waitForExistence(timeout: 3))
-        XCTAssertTrue(app.staticTexts["Rest Countdown"].exists)
+        XCTAssertTrue(app.staticTexts["Next · Weighted Pull-Up"].exists)
         saveScreenshot(app: app, name: "06-rest-countdown")
 
-        // 7. Complete remaining flow: Start Next Set Early -> Bodyweight Squat ACTIVE -> Complete Set -> Done
-        let startEarly = app.buttons["Start Next Set Early"]
-        XCTAssertTrue(startEarly.waitForExistence(timeout: 3))
-        startEarly.tap()
-        XCTAssertTrue(app.staticTexts["Bodyweight Squat"].waitForExistence(timeout: 3))
-        XCTAssertTrue(app.staticTexts["ACTIVE"].exists)
+        // 7. End Rest Early -> READY (Pull-Up Set 2/2) -> Start Set -> Complete Set -> free transition directly to Bodyweight Squat READY (no REST)
+        let endRestEarly = app.buttons["End Rest"]
+        XCTAssertTrue(endRestEarly.waitForExistence(timeout: 3))
+        endRestEarly.tap()
+        XCTAssertTrue(app.staticTexts["READY"].waitForExistence(timeout: 3))
+        app.buttons["Start"].tap()
+        XCTAssertTrue(app.staticTexts["ACTIVE"].waitForExistence(timeout: 3))
+        app.buttons["Done"].tap()
 
-        app.buttons["Complete Set"].tap()
+        // Free exercise transition: lands directly in Bodyweight Squat READY without Rest Countdown
+        XCTAssertTrue(app.staticTexts["READY"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Bodyweight Squat"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.staticTexts["REST"].exists)
+
+        app.buttons["Start"].tap()
+        XCTAssertTrue(app.staticTexts["ACTIVE"].waitForExistence(timeout: 3))
+
+        app.buttons["Done"].tap()
         XCTAssertTrue(app.staticTexts["Workout Complete"].waitForExistence(timeout: 3))
         saveScreenshot(app: app, name: "07-workout-complete")
 
@@ -128,6 +126,45 @@ final class JimmySimulatorE2EUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Export CSV"].exists)
         XCTAssertTrue(app.buttons["Export JSONL"].exists)
         saveScreenshot(app: app, name: "08-history-export")
+    }
+
+    func testFullGestureCalibrationAndSandboxSimulatorE2E() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--uitesting-reset"]
+        app.launch()
+
+        // 1. Open Gesture Calibration from Plans toolbar
+        let calButton = app.buttons["Gesture Calibration"]
+        XCTAssertTrue(calButton.waitForExistence(timeout: 5))
+        calButton.tap()
+
+        let title = app.staticTexts["calibrationStepTitle"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertEqual(title.label, "Right AirPod")
+        app.buttons["Start"].tap()
+        let doubleTapButton = app.buttons["Double Tap"]
+        let badge = app.staticTexts["sandboxFeedbackBadge"]
+        doubleTapButton.tap()
+        XCTAssertTrue(app.staticTexts["sampleCount"].wait(for: \.label, toEqual: "50 samples", timeout: 4))
+        app.buttons["Stop"].tap()
+        expectation(for: NSPredicate(format: "label == %@", "Calibrated · Live Test"), evaluatedWith: title)
+        waitForExpectations(timeout: 5)
+        saveScreenshot(app: app, name: "09-calibration-sandbox-ready")
+
+        doubleTapButton.tap()
+        expectation(for: NSPredicate(format: "label == %@", "Double taps · 1"), evaluatedWith: badge)
+        waitForExpectations(timeout: 4)
+        app.buttons["Shake"].tap()
+        expectation(for: NSPredicate(format: "label == %@", "Shake detected"), evaluatedWith: badge)
+        waitForExpectations(timeout: 4)
+        saveScreenshot(app: app, name: "10-calibration-sandbox-verified")
+
+        // 6. Dismiss & reopen -> verify personalized calibration persisted
+        app.buttons["Done"].tap()
+        XCTAssertTrue(calButton.waitForExistence(timeout: 4))
+        calButton.tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 4))
+        XCTAssertEqual(title.label, "Calibrated · Live Test")
     }
 
     private func saveScreenshot(app: XCUIApplication, name: String) {

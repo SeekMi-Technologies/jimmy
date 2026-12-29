@@ -1,6 +1,6 @@
 # Jimmy
 
-AirPods workout companion for iOS 26 — **hands-free audio cues, AirPods head gestures, rest timers, and 60Hz IMU logging** without ever interrupting Apple Music or opening the microphone.
+AirPods workout companion for iOS 26 — **hands-free audio cues, AirPods tap and shake controls, rest timers, and 60Hz IMU logging** without ever interrupting Apple Music or opening the microphone.
 
 ## Current Status: Stage 1 (Hardware, Audio & Keep-Alive Verification)
 
@@ -8,8 +8,8 @@ Design doc: [`docs/design-v2.md`](docs/design-v2.md)
 
 ### What Stage 1 Verifies
 1. **Silent Audio Keep-Alive + Dynamic Ducking**: `UIBackgroundModes: audio` with a zero-amplitude PCM render loop (`.playback` + `.mixWithOthers`) keeping `CMHeadphoneMotionManager` alive for 45–60 min while locked, plus smooth `.duckOthers` cues over Apple Music (with A/B toggle for ducking release mode).
-2. **AirPods 4 Head Gestures & Interruption Detection**: Windowed single nod/shake, 1s double-nod to end a set, 3s shake undo, music-vibe rejection, and auto-pause on headphone removal or incoming call.
-3. **60Hz IMU Local Logging & Export**: Records `ts, pitch, roll, yaw, rx, ry, rz, gx, gy, gz, ax, ay, az, label` to local `.csv` and `.jsonl` files with one-tap `ShareLink` export.
+2. **AirPods 4 Head Gestures & Interruption Detection**: Double-tap the right AirPod to advance while it supplies motion, shake to skip in Ready, automatic timed completion, and auto-pause on headphone removal or incoming call.
+3. **60Hz IMU Local Logging & Export**: Records `ts, pitch, roll, yaw, rx, ry, rz, gx, gy, gz, ax, ay, az, label, set_index, sensor_location` to local `.csv` and `.jsonl` files with one-tap `ShareLink` export.
 4. **Live Activity & Siri App Intents**: Dynamic Island / Lock Screen Live Activity with fallback advance button, plus Siri `AppShortcutsProvider` intents (`AdvanceWorkoutIntent`, `AddRestTimeIntent`, `SkipExerciseIntent`).
 
 ## Quick Start (Xcode on macOS)

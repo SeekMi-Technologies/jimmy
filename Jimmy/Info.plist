@@ -22,8 +22,10 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>Jimmy runs a workout session for hands-free Lock Screen updates and saves your workout, sets and rest intervals to Apple Health.</string>
 	<key>NSMotionUsageDescription</key>
-	<string>Jimmy reads AirPods head motion (60Hz IMU) to recognize nod/shake workout gestures and record training data locally.</string>
+	<string>Jimmy reads AirPods head motion to recognize double-tap and shake workout gestures and record training data locally.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSSupportsLiveActivitiesFrequentUpdates</key>

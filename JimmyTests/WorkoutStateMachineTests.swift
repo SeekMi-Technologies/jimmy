@@ -37,6 +37,28 @@ final class WorkoutStateMachineTests: XCTestCase {
         ]
     }
 
+    func testDormTestMovesFromThirtySecondsOfHopsToTwoTwentyRepSets() {
+        let sm = WorkoutStateMachine()
+        _ = sm.startWorkout(blocks: WorkoutPlan.dormTest.blocks, now: t0)
+        XCTAssertEqual(sm.currentStep?.imuLabel, "hops_in_place")
+        _ = sm.triggerStart(now: t0)
+        _ = sm.tick(now: t0.addingTimeInterval(29))
+        XCTAssertEqual(sm.phase, .active)
+        _ = sm.tick(now: t0.addingTimeInterval(30))
+        var now = t0.addingTimeInterval(31)
+        for label in ["push_up", "squat"] {
+            XCTAssertEqual(sm.phase, .ready)
+            XCTAssertEqual(sm.currentStep?.imuLabel, label)
+            XCTAssertEqual(sm.currentStep?.targetReps, 20)
+            _ = sm.triggerStart(now: now)
+            now.addTimeInterval(40)
+            _ = sm.tick(now: now)
+            XCTAssertEqual(sm.phase, .active)
+            _ = sm.completeActiveSet(now: now)
+        }
+        XCTAssertEqual(sm.phase, .completed)
+    }
+
     func testIllegalTransitionsAreStrictNoOpsAcrossAllPhases() {
         let sm = WorkoutStateMachine()
 
@@ -80,7 +102,7 @@ final class WorkoutStateMachineTests: XCTestCase {
         XCTAssertTrue(sm.tick(now: t0.addingTimeInterval(100)).isEmpty)
         XCTAssertEqual(sm.phase, .paused)
 
-        // 5. Completed phase (after undo window expires): every action is a no-op.
+        // 5. Completed phase: every action is a no-op.
         let singleBlock = [
             ExerciseBlock(exerciseName: "Push-Up", imuLabel: "push_up", sets: 1, kind: .reps, targetReps: 10, restSeconds: 30)
         ]
@@ -88,7 +110,7 @@ final class WorkoutStateMachineTests: XCTestCase {
         _ = sm.triggerStart(now: t0)
         _ = sm.completeActiveSet(now: t0.addingTimeInterval(10))
         XCTAssertEqual(sm.phase, .completed)
-        let afterUndo = t0.addingTimeInterval(14)
+        let afterUndo = t0.addingTimeInterval(20)
         XCTAssertTrue(sm.triggerStart(now: afterUndo).isEmpty)
         XCTAssertTrue(sm.completeActiveSet(now: afterUndo).isEmpty)
         XCTAssertTrue(sm.undoRecentCompletion(now: afterUndo).isEmpty)
@@ -194,46 +216,131 @@ final class WorkoutStateMachineTests: XCTestCase {
         let readyAt = restStart.addingTimeInterval(130)
         _ = sm.tick(now: readyAt)
         XCTAssertEqual(sm.phase, .ready)
+        XCTAssertTrue(sm.snapshot(now: readyAt).isExtraRestActive)
         _ = sm.pause(reason: .manual, now: readyAt.addingTimeInterval(12))
         XCTAssertEqual(sm.snapshot(now: readyAt.addingTimeInterval(62)).extraRestSeconds, 12)
         _ = sm.resume(now: readyAt.addingTimeInterval(62))
         XCTAssertEqual(sm.snapshot(now: readyAt.addingTimeInterval(62)).extraRestSeconds, 12)
     }
 
-    func testUndoBoundaryAt299sVs301sAndFinalSetUndoFromCompleted() {
+    func testInitialReadyBeforeFirstSetNeverShowsExtraRest() {
         let sm = WorkoutStateMachine()
         let blocks = [
-            ExerciseBlock(exerciseName: "Pull-Up", imuLabel: "pull_up", sets: 2, kind: .reps, targetReps: 8, restSeconds: 60)
+            ExerciseBlock(exerciseName: "Pull-Up", imuLabel: "pull_up", sets: 2, kind: .reps, targetReps: 8, restSeconds: 30)
+        ]
+        _ = sm.startWorkout(blocks: blocks, now: t0)
+        XCTAssertEqual(sm.phase, .ready)
+
+        // Waiting 20s before Set 1 starts must NOT show Extra Rest
+        let beforeStart = sm.snapshot(now: t0.addingTimeInterval(20))
+        XCTAssertFalse(beforeStart.isExtraRestActive)
+        XCTAssertEqual(beforeStart.extraRestSeconds, 0)
+
+        // After completing Set 1 and finishing Rest countdown -> Extra Rest activates
+        _ = sm.triggerStart(now: t0.addingTimeInterval(20))
+        _ = sm.completeActiveSet(now: t0.addingTimeInterval(50))
+        _ = sm.tick(now: t0.addingTimeInterval(80))
+        let afterRest = sm.snapshot(now: t0.addingTimeInterval(87))
+        XCTAssertTrue(afterRest.isExtraRestActive)
+        XCTAssertEqual(afterRest.extraRestSeconds, 7)
+    }
+
+    func testEndRestEarlyEntersReadyWithPreSetPromptAndSkipSetAdvancesOnlyOneSet() {
+        let sm = WorkoutStateMachine()
+        let blocks = [
+            ExerciseBlock(exerciseName: "Pull-Up", imuLabel: "pull_up", sets: 3, kind: .reps, targetReps: 6, restSeconds: 60),
+            ExerciseBlock(exerciseName: "Squat", imuLabel: "squat", sets: 2, kind: .reps, targetReps: 12, restSeconds: 60)
         ]
         _ = sm.startWorkout(blocks: blocks, now: t0)
         _ = sm.triggerStart(now: t0)
-
-        // Complete set 1 at t=25 -> undo at +2.99s succeeds
-        let done1 = t0.addingTimeInterval(25)
-        _ = sm.completeActiveSet(now: done1)
+        _ = sm.completeActiveSet(now: t0.addingTimeInterval(20))
         XCTAssertEqual(sm.phase, .rest)
-        let undone1 = sm.undoRecentCompletion(now: done1.addingTimeInterval(2.99))
-        XCTAssertEqual(undone1.count, 1)
-        XCTAssertEqual(sm.phase, .active)
-        XCTAssertEqual(sm.currentStep?.setIndex, 1)
-
-        // Complete set 1 again -> undo at +3.01s is rejected
-        let done1Again = t0.addingTimeInterval(35)
-        _ = sm.completeActiveSet(now: done1Again)
-        XCTAssertTrue(sm.undoRecentCompletion(now: done1Again.addingTimeInterval(3.01)).isEmpty)
-        XCTAssertEqual(sm.phase, .rest)
-
-        // Advance to final set -> complete -> undo within 3s restores final active set from .completed
-        _ = sm.triggerStart(now: t0.addingTimeInterval(100))
-        let doneFinal = t0.addingTimeInterval(120)
-        let finalEvents = sm.completeActiveSet(now: doneFinal)
-        XCTAssertEqual(sm.phase, .completed)
-        XCTAssertEqual(finalEvents.count, 2)
-
-        let undoneFinal = sm.undoRecentCompletion(now: doneFinal.addingTimeInterval(2.5))
-        XCTAssertEqual(undoneFinal.count, 1)
-        XCTAssertEqual(sm.phase, .active)
         XCTAssertEqual(sm.currentStep?.setIndex, 2)
+
+        // Ending rest early must enter READY (emitting .restFinished) rather than jumping straight to ACTIVE
+        let earlyEvents = sm.triggerStart(now: t0.addingTimeInterval(35))
+        XCTAssertEqual(sm.phase, .ready)
+        XCTAssertFalse(sm.snapshot(now: t0.addingTimeInterval(35)).isExtraRestActive)
+        if case .restFinished(let step) = earlyEvents.first {
+            XCTAssertEqual(step.setIndex, 2)
+        } else {
+            XCTFail("Expected .restFinished pre-set prompt when ending rest early")
+        }
+
+        // Skip Set advances only 1 set (Pull-Up 2/3 -> Pull-Up 3/3), NOT jumping to Squat
+        _ = sm.skipCurrentSet(now: t0.addingTimeInterval(40))
+        XCTAssertEqual(sm.phase, .ready)
+        XCTAssertEqual(sm.currentStep?.exerciseName, "Pull-Up")
+        XCTAssertEqual(sm.currentStep?.setIndex, 3)
+
+        // Skipping Pull-Up 3/3 advances to Squat 1/2
+        _ = sm.skipCurrentSet(now: t0.addingTimeInterval(45))
+        XCTAssertEqual(sm.phase, .ready)
+        XCTAssertEqual(sm.currentStep?.exerciseName, "Squat")
+        XCTAssertEqual(sm.currentStep?.setIndex, 1)
+    }
+
+    func testExerciseChangeEntersFreeReadyWithoutCountdownOrExtraRest() {
+        let sm = WorkoutStateMachine()
+        let blocks = [
+            ExerciseBlock(exerciseName: "Pull-Up", imuLabel: "pull_up", sets: 2, kind: .reps, targetReps: 6, restSeconds: 120),
+            ExerciseBlock(exerciseName: "Push-Up", imuLabel: "push_up", sets: 2, kind: .reps, targetReps: 20, restSeconds: 90)
+        ]
+        _ = sm.startWorkout(blocks: blocks, now: t0)
+        _ = sm.triggerStart(now: t0)
+        // Set 1/2 -> Set 2/2 (same exercise): enters REST countdown
+        _ = sm.completeActiveSet(now: t0.addingTimeInterval(20))
+        XCTAssertEqual(sm.phase, .rest)
+        XCTAssertEqual(sm.snapshot(now: t0.addingTimeInterval(20)).remainingSeconds, 120)
+
+        // End Rest Early -> READY -> Start Set 2/2 -> Complete Set 2/2 (exercise change!)
+        _ = sm.triggerStart(now: t0.addingTimeInterval(30))
+        _ = sm.triggerStart(now: t0.addingTimeInterval(32))
+        let changeEvents = sm.completeActiveSet(now: t0.addingTimeInterval(55))
+        XCTAssertEqual(sm.phase, .ready, "Changing exercise must skip rest countdown and enter READY directly")
+        XCTAssertEqual(sm.currentStep?.exerciseName, "Push-Up")
+        XCTAssertEqual(sm.currentStep?.setIndex, 1)
+        let waitSnap = sm.snapshot(now: t0.addingTimeInterval(100))
+        XCTAssertFalse(waitSnap.isExtraRestActive, "Free exercise transition must not trigger Extra Rest")
+        XCTAssertEqual(waitSnap.extraRestSeconds, 0)
+        XCTAssertEqual(changeEvents.count, 2)
+    }
+
+    func testDelayedWakeCrossesBothDeadlinesExactlyOnce() {
+        let sm = WorkoutStateMachine()
+        let timed = ExerciseBlock(exerciseName: "Jump Rope", imuLabel: "rope", sets: 2,
+                                  kind: .timed, targetDuration: 45, restSeconds: 60)
+        for wakeTimes in [[45, 105, 115], [45, 115], [115]] {
+            sm.startWorkout(blocks: [timed], now: t0)
+            sm.triggerStart(now: t0)
+            let events = wakeTimes.flatMap { sm.tick(now: t0.addingTimeInterval(Double($0))) }
+            let snap = sm.snapshot(now: t0.addingTimeInterval(115))
+            XCTAssertEqual(events, [.setCompleted(sm.steps[0], restSeconds: 60),
+                                    .restFinished(nextStep: sm.steps[1])])
+            XCTAssertEqual(snap.phase, .ready)
+            XCTAssertEqual(snap.extraRestSeconds, 10)
+            XCTAssertFalse(snap.canUndoCompletion)
+        }
+    }
+
+    func testManualUndoFreezesTimedProgressAndExpiresOnNextStart() {
+        let sm = WorkoutStateMachine()
+        let timed = ExerciseBlock(exerciseName: "Plank", imuLabel: "plank", sets: 2,
+                                  kind: .timed, targetDuration: 45, restSeconds: 60)
+        sm.startWorkout(blocks: [timed], now: t0)
+        sm.triggerStart(now: t0)
+        sm.completeActiveSet(now: t0.addingTimeInterval(25))
+        let undoAt = t0.addingTimeInterval(50)
+        XCTAssertEqual(sm.undoRecentCompletion(now: undoAt), [.completionUndone(sm.steps[0])])
+        XCTAssertEqual(sm.snapshot(now: undoAt).remainingSeconds, 20)
+        sm.completeActiveSet(now: undoAt)
+        sm.triggerStart(now: undoAt)
+        XCTAssertTrue(sm.snapshot(now: undoAt).canUndoCompletion)
+        sm.triggerStart(now: undoAt)
+        XCTAssertTrue(sm.undoRecentCompletion(now: undoAt).isEmpty)
+        sm.completeActiveSet(now: undoAt)
+        XCTAssertEqual(sm.phase, .completed)
+        XCTAssertTrue(sm.undoRecentCompletion(now: undoAt).isEmpty)
     }
 
     func testSkipExerciseJumpsPastAllRemainingSetsOfCurrentExercise() {

@@ -2,7 +2,7 @@ import XCTest
 @testable import Jimmy
 
 final class IMURecorderTests: XCTestCase {
-    func testRecorderWritesExpectedCSVAndJSONLSchemaWithSetIndex() throws {
+    func testRecorderWritesSetIndexAndPerSampleSensorLocation() throws {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("jimmy_imu_tests_\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -10,6 +10,7 @@ final class IMURecorderTests: XCTestCase {
         let recorder = IMURecorder(directory: tempDir)
         _ = try recorder.startSession(tag: "unit")
 
+        let sources: [IMUSample.SensorLocation] = [.left, .right, .unknown]
         for i in 0..<75 {
             recorder.append(
                 IMUSample(
@@ -19,7 +20,8 @@ final class IMURecorderTests: XCTestCase {
                     gx: 0.0, gy: -1.0, gz: 0.0,
                     ax: 0.01, ay: 0.02, az: -0.01,
                     label: "weighted_pull_up",
-                    setIndex: 2
+                    setIndex: 2,
+                    sensorLocation: sources[i % sources.count]
                 )
             )
         }
@@ -33,13 +35,28 @@ final class IMURecorderTests: XCTestCase {
             .split(separator: "\n")
         XCTAssertEqual(csvLines.count, 76)
         XCTAssertEqual(String(csvLines[0]), IMUSample.csvHeader)
-        XCTAssertTrue(String(csvLines[1]).hasSuffix(",weighted_pull_up,2"))
+        XCTAssertTrue(csvLines[0].hasSuffix(",set_index,sensor_location"))
 
         let jsonlLines = try String(contentsOf: files.jsonlURL, encoding: .utf8)
             .split(separator: "\n")
         XCTAssertEqual(jsonlLines.count, 75)
-        let firstSample = try JSONDecoder().decode(IMUSample.self, from: Data(jsonlLines[0].utf8))
-        XCTAssertEqual(firstSample.label, "weighted_pull_up")
-        XCTAssertEqual(firstSample.setIndex, 2)
+        for (index, line) in jsonlLines.enumerated() {
+            let source = sources[index % sources.count]
+            XCTAssertTrue(csvLines[index + 1].hasSuffix(",weighted_pull_up,2,\(source.rawValue)"))
+            let sample = try JSONDecoder().decode(IMUSample.self, from: Data(line.utf8))
+            XCTAssertEqual(sample.label, "weighted_pull_up")
+            XCTAssertEqual(sample.setIndex, 2)
+            XCTAssertEqual(sample.sensorLocation, source)
+        }
+    }
+
+    func testLegacySampleWithoutSensorLocation() throws {
+        let line = """
+        {"ts":1,"pitch":0,"roll":0,"yaw":0,"rx":0,"ry":0,"rz":0,"gx":0,"gy":-1,"gz":0,
+         "ax":0,"ay":0,"az":0,"label":"rest","setIndex":0}
+        """
+        let sample = try JSONDecoder().decode(IMUSample.self, from: Data(line.utf8))
+        XCTAssertNil(sample.sensorLocation)
+        XCTAssertTrue(sample.csvRow.hasSuffix(",rest,0,unknown"))
     }
 }

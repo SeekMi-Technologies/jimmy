@@ -81,7 +81,7 @@ final class WorkoutCoordinatorE2ETests: XCTestCase {
         XCTAssertEqual(coordinator.snapshot.currentStep?.loadKg, 15)
         XCTAssertTrue(coordinator.isRecordingIMU)
 
-        var clock: Double = 200.0
+        var clock = ProcessInfo.processInfo.systemUptime
         var fedSamples = 0
         func feed(_ script: MockGestureScript) {
             let snap = coordinator.snapshot
@@ -93,46 +93,37 @@ final class WorkoutCoordinatorE2ETests: XCTestCase {
                 setIndex: snap.activeSetIndex
             )
             for frame in frames {
+                if coordinator.isRecordingIMU { fedSamples += 1 }
                 coordinator.handleIncomingIMUSample(frame)
-                fedSamples += 1
             }
             clock = (frames.last?.ts ?? clock) + 1.0
         }
 
-        // 2. Ready -> isolated single-nod starts Weighted Pull-Up Set 1
+        // 2. Ready -> accidental single nod ignored; unified Double tap starts Weighted Pull-Up Set 1
         feed(.nod)
+        XCTAssertEqual(coordinator.snapshot.phase, .ready, "Single nod must not accidentally start set")
+        feed(.doubleTap)
         XCTAssertEqual(coordinator.snapshot.phase, .active)
         XCTAssertEqual(coordinator.snapshot.activeSetIndex, 1)
         XCTAssertEqual(coordinator.snapshot.remainingSeconds, 0, "Reps set must not have a countdown")
 
-        // 3. Immediate nod inside 3.5s active guard must be ignored
+        // A single nod cannot finish this set.
         feed(.nod)
-        XCTAssertEqual(coordinator.snapshot.phase, .active)
-
-        // 4. After 4s of working out, rhythmic music-vibe bobbing must NOT complete the set
-        clock += 4.0
-        feed(.musicVibe)
-        XCTAssertEqual(coordinator.snapshot.phase, .active)
-
-        // 5. After lookback clears, isolated single-nod completes Weighted Pull-Up Set 1 -> Rest
-        clock += 3.5
-        feed(.nod)
+        XCTAssertEqual(coordinator.snapshot.phase, .active, "Single nod during active set must NOT finish set")
+        feed(.doubleTap)
         XCTAssertEqual(coordinator.snapshot.phase, .rest)
         XCTAssertEqual(coordinator.snapshot.currentStep?.setIndex, 2)
 
-        // 6. During Rest countdown, nod MUST NOT start the next set early
-        clock += 2.0
-        feed(.nod)
-        XCTAssertEqual(coordinator.snapshot.phase, .rest)
-
-        // 7. Shake within 3s undo window restores Weighted Pull-Up Set 1
+        // Only an explicit App action can undo.
         feed(.shake)
+        XCTAssertEqual(coordinator.snapshot.phase, .rest)
+        coordinator.perform(.undo, expectedVersion: coordinator.version)
         XCTAssertEqual(coordinator.snapshot.phase, .active)
         XCTAssertEqual(coordinator.snapshot.currentStep?.setIndex, 1)
 
-        // 8. Complete Set 1 again -> Rest
-        clock += 4.0
-        feed(.nod)
+        // 7. Complete Set 1 again immediately after undo -> Rest
+        clock += 1.5
+        feed(.doubleTap)
         XCTAssertEqual(coordinator.snapshot.phase, .rest)
 
         // 9. Siri AddRestTimeIntent extends rest by +60s
@@ -149,10 +140,17 @@ final class WorkoutCoordinatorE2ETests: XCTestCase {
         let resumePrompts = spyVoice.spokenCues.dropFirst(cuesBeforeReconnect).filter { $0 == CoachCueFormatter.resumePrompt() }
         XCTAssertEqual(resumePrompts.count, 1, "Duplicate AirPods reconnect callbacks must debounce resume prompt")
 
-        // Isolated single-nod resumes from Paused back to Rest
+        // Unified Double tap resumes from Paused back to Rest
         clock += 3.5
-        feed(.nod)
+        feed(.doubleTap)
         XCTAssertEqual(coordinator.snapshot.phase, .rest)
+
+        // A fresh double tap ends rest without starting the next set.
+        feed(.doubleTap)
+        XCTAssertEqual(coordinator.snapshot.phase, .ready)
+        XCTAssertFalse(coordinator.snapshot.isExtraRestActive)
+        XCTAssertEqual(coordinator.snapshot.currentStep?.setIndex, 2)
+        XCTAssertEqual(coordinator.presentation.phase.primaryAction, .start)
 
         // 11. Siri SkipExerciseIntent skips Weighted Pull-Up Set 2 -> Push-Up Ready
         _ = try await SkipExerciseIntent().perform()
@@ -165,25 +163,17 @@ final class WorkoutCoordinatorE2ETests: XCTestCase {
         XCTAssertEqual(coordinator.snapshot.phase, .ready)
         XCTAssertEqual(coordinator.snapshot.currentStep?.exerciseName, squat.name)
 
-        // 13. Start final set via nod -> complete after guard -> undo within 3s keeps recording alive -> complete again
+        // Final completion saves once and ignores shake.
         clock += 1.0
-        feed(.nod)
+        feed(.doubleTap)
         XCTAssertEqual(coordinator.snapshot.phase, .active)
         clock += 4.0
-        feed(.nod)
+        feed(.doubleTap)
         XCTAssertEqual(coordinator.snapshot.phase, .completed)
-        XCTAssertTrue(coordinator.isRecordingIMU, "IMU recording stays alive during 3s final-set undo window")
-
         feed(.shake)
-        XCTAssertEqual(coordinator.snapshot.phase, .active)
-        XCTAssertTrue(coordinator.isRecordingIMU)
-
-        clock += 4.0
-        feed(.nod)
         XCTAssertEqual(coordinator.snapshot.phase, .completed)
-
-        // Wait for post-undo-window teardown (3.5s) -> saves history & stops recording
-        try await Task.sleep(for: .seconds(3.8))
+        XCTAssertNil(coordinator.presentation.phase.primaryAction)
+        try await Task.sleep(for: .seconds(3.3))
         XCTAssertFalse(coordinator.isRecordingIMU)
         XCTAssertFalse(coordinator.audioEngine.isKeepAliveRunning)
 
@@ -208,6 +198,47 @@ final class WorkoutCoordinatorE2ETests: XCTestCase {
 
         let jsonlLines = try String(contentsOf: jsonlURL, encoding: .utf8).split(separator: "\n")
         XCTAssertEqual(jsonlLines.count, fedSamples)
+    }
+
+    func testDoubleTapStartsTimedSetAndOnlyButtonCanFinishEarly() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("jimmy-timed-e2e-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let coordinator = WorkoutCoordinator(
+            catalog: BundledExerciseCatalog(bundle: Bundle(for: BundledExerciseCatalog.self)),
+            planStore: JSONWorkoutPlanStore(directory: tempDir.appendingPathComponent("data")),
+            historyStore: JSONWorkoutHistoryStore(directory: tempDir.appendingPathComponent("data")),
+            imuRecorder: IMURecorder(directory: tempDir.appendingPathComponent("imu")),
+            voiceEngine: SpyVoiceEngine()
+        )
+
+        let plank = ExerciseBlock(
+            exerciseName: "Plank",
+            imuLabel: "plank",
+            sets: 1,
+            kind: .timed,
+            targetDuration: 45,
+            restSeconds: 30,
+            symbolName: "figure.core.training"
+        )
+        coordinator.startWorkout(name: "Timed Test", blocks: [plank])
+        XCTAssertEqual(coordinator.snapshot.phase, .ready)
+
+        // Double tap in READY starts the timed set
+        let start = ProcessInfo.processInfo.systemUptime
+        for f in HeadphoneMotionEngine.buildMockFrames(for: .doubleTap, startTs: start) {
+            coordinator.handleIncomingIMUSample(f)
+        }
+        XCTAssertEqual(coordinator.snapshot.phase, .active)
+
+        for f in HeadphoneMotionEngine.buildMockFrames(for: .doubleTap, startTs: start + 1.0) {
+            coordinator.handleIncomingIMUSample(f)
+        }
+        XCTAssertEqual(coordinator.snapshot.phase, .active)
+        _ = coordinator.handlePrimaryAdvance(source: "UI")
+        XCTAssertEqual(coordinator.snapshot.phase, .completed)
+        coordinator.stopWorkout(saveHistory: false)
     }
 
     func testBackgroundThreadAudioRenderAndMotionHandlerDoNotCrashMainActorAssertion() async throws {

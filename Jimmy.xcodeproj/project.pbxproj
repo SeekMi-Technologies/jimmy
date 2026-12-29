@@ -10,21 +10,26 @@
 		161387ECBA2D79E84E041954 /* AudioKeepAliveEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE8576DEA1AD4DAFDE327774 /* AudioKeepAliveEngine.swift */; };
 		171A8DA7BD819A4B0AB115C6 /* IMURecorderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BFFDE83AE8D47153843366C /* IMURecorderTests.swift */; };
 		202F5AC72801C015F59A8E04 /* exercises.json in Resources */ = {isa = PBXBuildFile; fileRef = 5366FEE241CEE2C74FB1098A /* exercises.json */; };
+		2454A7835DF7B032DA4BECF4 /* WorkoutTimelineView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 060B033B6A115D59499E0299 /* WorkoutTimelineView.swift */; };
 		293437061F921C7803FC2F44 /* RootTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7CA24DD426AAC3DC274A76F /* RootTabView.swift */; };
 		3CBF04A123FEC66CA3FDF473 /* ExerciseCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5A24D0385A7C3FFACFB1CDB /* ExerciseCatalog.swift */; };
 		3E1C7EF463C8334C60370F78 /* HeadGestureDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBBF8F738291D8FF37E1E3BD /* HeadGestureDetector.swift */; };
+		3E6A48CF19399CEE1E0CA5A5 /* WorkoutStateMachineFormalVerifierTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BE0F1E7EDE3A97377771507 /* WorkoutStateMachineFormalVerifierTests.swift */; };
 		52340ABE357A690FADB75826 /* WorkoutCoordinatorE2ETests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2AE3AC457F5E5F3D4DC4C60 /* WorkoutCoordinatorE2ETests.swift */; };
 		61AB09245B9099C359F5DCA9 /* WorkoutStores.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3762FAF0935C2276F76AF174 /* WorkoutStores.swift */; };
 		61CD3F2314E58C46C64BC9E9 /* HeadphoneMotionEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0E0676AF4DC7B212B923F83 /* HeadphoneMotionEngine.swift */; };
 		630881B036E2ACD30459C8DB /* HeadGestureDetectorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20E34451D98FD90149444A3E /* HeadGestureDetectorTests.swift */; };
 		65A78332EDD458376668C351 /* JimmyIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7359677450AFC10F7410A750 /* JimmyIntents.swift */; };
 		683BF9330EFCC0C5FD66AACF /* LiveActivityManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20AEA483C5AEB35EEBFA75A0 /* LiveActivityManager.swift */; };
+		70BF45F30882D974F2E28234 /* GestureCalibrationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12802993FA4DBE79FD01BEDA /* GestureCalibrationView.swift */; };
+		7C094D0D564E3DB2EC8B17CA /* WorkoutTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 036E3CAFE824B7E2932ACCF9 /* WorkoutTimeline.swift */; };
 		7D517FE68FFF102A0CBB61EB /* WorkoutStateMachine.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF60185FDA45FBC8DEDF188B /* WorkoutStateMachine.swift */; };
 		7F758C6D64B103419A86BADC /* ActiveWorkoutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D76D48DD94068237BE1A4CE /* ActiveWorkoutView.swift */; };
 		82B26BB4CC682454E53F6ED2 /* JimmySimulatorE2EUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 413F03664F7F97F2A88E22A9 /* JimmySimulatorE2EUITests.swift */; };
 		86E1E3B9A239461D61B3B056 /* HistoryAndDebugViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C871D2DAA2D7A225EC0AA8B0 /* HistoryAndDebugViews.swift */; };
 		9A059C6CB479A6DB86151B6F /* CoachVoiceEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA8B1ED1587A24A8933D5658 /* CoachVoiceEngine.swift */; };
 		9B7789EE55BAE94D59A769AA /* WorkoutCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B2787E87E67669290FACD53 /* WorkoutCoordinator.swift */; };
+		9B83DC399C923C81B18B5CC2 /* GestureCalibration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3152E374BB9609E0F7D0297F /* GestureCalibration.swift */; };
 		9BD620E93BC8B5EE8A4F23F9 /* IMURecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = F08B22614EACC59049ABDC2B /* IMURecorder.swift */; };
 		BC7C3C6E7B8AD37868EEAC4F /* JimmyLiveActivity.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = BDBDF50C065F8B37749C2B1B /* JimmyLiveActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		C33D44DB7319BF5A0666DBDE /* WorkoutModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8ACF35A7E68F629E12CC0A2A /* WorkoutModels.swift */; };
@@ -33,9 +38,11 @@
 		CD1A2A27C6F3A37A8BC857C5 /* PlanViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50FF68354F36023BD6CCA627 /* PlanViews.swift */; };
 		CD52A491187134E9591C6965 /* JimmyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 234962295B6FEE6C62F0690F /* JimmyApp.swift */; };
 		CFD2AEFF6EF4358A9907950E /* JimmyActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC8CF287213ECCBC1DE062B5 /* JimmyActivityAttributes.swift */; };
+		DBB0F3581DCCF98EA5BD8975 /* HealthWorkoutSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A8C383193EB665D2479821F /* HealthWorkoutSession.swift */; };
 		E563EB3561BCB3EB30FC070F /* JimmyIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7359677450AFC10F7410A750 /* JimmyIntents.swift */; };
 		E82CC14C75878A7C36D03FA7 /* JimmyLiveActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B5AFCBE5A71E39F129D3A25 /* JimmyLiveActivityWidget.swift */; };
 		E935F4AB49E02962D570F5F4 /* CatalogAndStorageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D8012250377AEC954588D88 /* CatalogAndStorageTests.swift */; };
+		F376A8470BF65AF3F379EC9C /* GestureCalibrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E59893CBAF8B0FFF41F8D8FC /* GestureCalibrationTests.swift */; };
 		F42E3F034CDECF527EAF92AA /* WorkoutModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8ACF35A7E68F629E12CC0A2A /* WorkoutModels.swift */; };
 /* End PBXBuildFile section */
 
@@ -78,12 +85,17 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		036E3CAFE824B7E2932ACCF9 /* WorkoutTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutTimeline.swift; sourceTree = "<group>"; };
+		060B033B6A115D59499E0299 /* WorkoutTimelineView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutTimelineView.swift; sourceTree = "<group>"; };
+		0A8C383193EB665D2479821F /* HealthWorkoutSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthWorkoutSession.swift; sourceTree = "<group>"; };
 		0B2787E87E67669290FACD53 /* WorkoutCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutCoordinator.swift; sourceTree = "<group>"; };
+		12802993FA4DBE79FD01BEDA /* GestureCalibrationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GestureCalibrationView.swift; sourceTree = "<group>"; };
 		1BFFDE83AE8D47153843366C /* IMURecorderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IMURecorderTests.swift; sourceTree = "<group>"; };
 		1CD96BCF4B994F7E3449057F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		20AEA483C5AEB35EEBFA75A0 /* LiveActivityManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityManager.swift; sourceTree = "<group>"; };
 		20E34451D98FD90149444A3E /* HeadGestureDetectorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeadGestureDetectorTests.swift; sourceTree = "<group>"; };
 		234962295B6FEE6C62F0690F /* JimmyApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JimmyApp.swift; sourceTree = "<group>"; };
+		3152E374BB9609E0F7D0297F /* GestureCalibration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GestureCalibration.swift; sourceTree = "<group>"; };
 		3762FAF0935C2276F76AF174 /* WorkoutStores.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutStores.swift; sourceTree = "<group>"; };
 		4036C2FA63C3037117102258 /* WorkoutStateMachineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutStateMachineTests.swift; sourceTree = "<group>"; };
 		413F03664F7F97F2A88E22A9 /* JimmySimulatorE2EUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JimmySimulatorE2EUITests.swift; sourceTree = "<group>"; };
@@ -96,12 +108,15 @@
 		8ACF35A7E68F629E12CC0A2A /* WorkoutModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutModels.swift; sourceTree = "<group>"; };
 		8C5E9A2BCBABE90F5A3E6293 /* JimmyUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = JimmyUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		8D8012250377AEC954588D88 /* CatalogAndStorageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatalogAndStorageTests.swift; sourceTree = "<group>"; };
+		92A9B9F6ECDC3DB39BD11DB4 /* Jimmy.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Jimmy.entitlements; sourceTree = "<group>"; };
+		9BE0F1E7EDE3A97377771507 /* WorkoutStateMachineFormalVerifierTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutStateMachineFormalVerifierTests.swift; sourceTree = "<group>"; };
 		BDBDF50C065F8B37749C2B1B /* JimmyLiveActivity.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = JimmyLiveActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		BDD7751464CC408C7906E0E4 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		C7CA24DD426AAC3DC274A76F /* RootTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootTabView.swift; sourceTree = "<group>"; };
 		C871D2DAA2D7A225EC0AA8B0 /* HistoryAndDebugViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryAndDebugViews.swift; sourceTree = "<group>"; };
 		CFF23F3B8D7321B76AD0377A /* JimmyTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = JimmyTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		DE8576DEA1AD4DAFDE327774 /* AudioKeepAliveEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioKeepAliveEngine.swift; sourceTree = "<group>"; };
+		E59893CBAF8B0FFF41F8D8FC /* GestureCalibrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GestureCalibrationTests.swift; sourceTree = "<group>"; };
 		E5A24D0385A7C3FFACFB1CDB /* ExerciseCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExerciseCatalog.swift; sourceTree = "<group>"; };
 		F08B22614EACC59049ABDC2B /* IMURecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IMURecorder.swift; sourceTree = "<group>"; };
 		F0E0676AF4DC7B212B923F83 /* HeadphoneMotionEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeadphoneMotionEngine.swift; sourceTree = "<group>"; };
@@ -125,9 +140,11 @@
 			isa = PBXGroup;
 			children = (
 				8D8012250377AEC954588D88 /* CatalogAndStorageTests.swift */,
+				E59893CBAF8B0FFF41F8D8FC /* GestureCalibrationTests.swift */,
 				20E34451D98FD90149444A3E /* HeadGestureDetectorTests.swift */,
 				1BFFDE83AE8D47153843366C /* IMURecorderTests.swift */,
 				F2AE3AC457F5E5F3D4DC4C60 /* WorkoutCoordinatorE2ETests.swift */,
+				9BE0F1E7EDE3A97377771507 /* WorkoutStateMachineFormalVerifierTests.swift */,
 				4036C2FA63C3037117102258 /* WorkoutStateMachineTests.swift */,
 			);
 			path = JimmyTests;
@@ -184,9 +201,11 @@
 			isa = PBXGroup;
 			children = (
 				5D76D48DD94068237BE1A4CE /* ActiveWorkoutView.swift */,
+				12802993FA4DBE79FD01BEDA /* GestureCalibrationView.swift */,
 				C871D2DAA2D7A225EC0AA8B0 /* HistoryAndDebugViews.swift */,
 				50FF68354F36023BD6CCA627 /* PlanViews.swift */,
 				C7CA24DD426AAC3DC274A76F /* RootTabView.swift */,
+				060B033B6A115D59499E0299 /* WorkoutTimelineView.swift */,
 			);
 			path = UI;
 			sourceTree = "<group>";
@@ -196,12 +215,15 @@
 			children = (
 				DE8576DEA1AD4DAFDE327774 /* AudioKeepAliveEngine.swift */,
 				FA8B1ED1587A24A8933D5658 /* CoachVoiceEngine.swift */,
+				3152E374BB9609E0F7D0297F /* GestureCalibration.swift */,
 				FBBF8F738291D8FF37E1E3BD /* HeadGestureDetector.swift */,
 				F0E0676AF4DC7B212B923F83 /* HeadphoneMotionEngine.swift */,
+				0A8C383193EB665D2479821F /* HealthWorkoutSession.swift */,
 				F08B22614EACC59049ABDC2B /* IMURecorder.swift */,
 				20AEA483C5AEB35EEBFA75A0 /* LiveActivityManager.swift */,
 				0B2787E87E67669290FACD53 /* WorkoutCoordinator.swift */,
 				FF60185FDA45FBC8DEDF188B /* WorkoutStateMachine.swift */,
+				036E3CAFE824B7E2932ACCF9 /* WorkoutTimeline.swift */,
 			);
 			path = Core;
 			sourceTree = "<group>";
@@ -229,6 +251,7 @@
 			isa = PBXGroup;
 			children = (
 				1CD96BCF4B994F7E3449057F /* Info.plist */,
+				92A9B9F6ECDC3DB39BD11DB4 /* Jimmy.entitlements */,
 				234962295B6FEE6C62F0690F /* JimmyApp.swift */,
 				991A2BA25F5CE53C76EFFD9D /* Catalog */,
 				84B95E9B25616221B4A4CF2B /* Core */,
@@ -381,8 +404,11 @@
 				161387ECBA2D79E84E041954 /* AudioKeepAliveEngine.swift in Sources */,
 				9A059C6CB479A6DB86151B6F /* CoachVoiceEngine.swift in Sources */,
 				3CBF04A123FEC66CA3FDF473 /* ExerciseCatalog.swift in Sources */,
+				9B83DC399C923C81B18B5CC2 /* GestureCalibration.swift in Sources */,
+				70BF45F30882D974F2E28234 /* GestureCalibrationView.swift in Sources */,
 				3E1C7EF463C8334C60370F78 /* HeadGestureDetector.swift in Sources */,
 				61CD3F2314E58C46C64BC9E9 /* HeadphoneMotionEngine.swift in Sources */,
+				DBB0F3581DCCF98EA5BD8975 /* HealthWorkoutSession.swift in Sources */,
 				86E1E3B9A239461D61B3B056 /* HistoryAndDebugViews.swift in Sources */,
 				9BD620E93BC8B5EE8A4F23F9 /* IMURecorder.swift in Sources */,
 				C926B4D792773CD8DE89CCDD /* JimmyActivityAttributes.swift in Sources */,
@@ -395,6 +421,8 @@
 				F42E3F034CDECF527EAF92AA /* WorkoutModels.swift in Sources */,
 				7D517FE68FFF102A0CBB61EB /* WorkoutStateMachine.swift in Sources */,
 				61AB09245B9099C359F5DCA9 /* WorkoutStores.swift in Sources */,
+				7C094D0D564E3DB2EC8B17CA /* WorkoutTimeline.swift in Sources */,
+				2454A7835DF7B032DA4BECF4 /* WorkoutTimelineView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -403,9 +431,11 @@
 			buildActionMask = 2147483647;
 			files = (
 				E935F4AB49E02962D570F5F4 /* CatalogAndStorageTests.swift in Sources */,
+				F376A8470BF65AF3F379EC9C /* GestureCalibrationTests.swift in Sources */,
 				630881B036E2ACD30459C8DB /* HeadGestureDetectorTests.swift in Sources */,
 				171A8DA7BD819A4B0AB115C6 /* IMURecorderTests.swift in Sources */,
 				52340ABE357A690FADB75826 /* WorkoutCoordinatorE2ETests.swift in Sources */,
+				3E6A48CF19399CEE1E0CA5A5 /* WorkoutStateMachineFormalVerifierTests.swift in Sources */,
 				CA39CC465DF346BFC74CE9C9 /* WorkoutStateMachineTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -454,6 +484,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Jimmy/Jimmy.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Jimmy/Info.plist;
@@ -491,6 +522,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Jimmy/Jimmy.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Jimmy/Info.plist;

@@ -3,6 +3,7 @@ import SwiftUI
 struct PlanListView: View {
     @Bindable var coordinator: WorkoutCoordinator
     let onStartPlan: (WorkoutPlan) -> Void
+    let onOpenCalibration: () -> Void
     let onOpenDebug: () -> Void
 
     @State private var editingPlan: WorkoutPlan?
@@ -15,15 +16,25 @@ struct PlanListView: View {
                     ContentUnavailableView {
                         Label("No Workout Plans", systemImage: "figure.strengthtraining.traditional")
                     } description: {
-                        Text("Create a plan from the exercise library to start hands-free AirPods training.")
+                        Text("Create a plan or try a short workout.")
                     } actions: {
-                        Button {
-                            isCreatingNewPlan = true
-                        } label: {
-                            Label("New Plan", systemImage: "plus")
-                                .font(.headline)
+                        VStack(spacing: 10) {
+                            Button {
+                                isCreatingNewPlan = true
+                            } label: {
+                                Label("New Plan", systemImage: "plus")
+                                    .font(.headline)
+                            }
+                            .buttonStyle(.borderedProminent)
+
+                            Button {
+                                coordinator.loadStarterGymTestPlans()
+                            } label: {
+                                Label("Load 5 Gym Test Plans", systemImage: "tray.and.arrow.down")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .buttonStyle(.bordered)
                         }
-                        .buttonStyle(.borderedProminent)
                     }
                 } else {
                     List {
@@ -48,18 +59,38 @@ struct PlanListView: View {
             .navigationTitle("Jimmy")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button(action: onOpenDebug) {
-                        Image(systemName: "slider.horizontal.3")
+                    HStack(spacing: 12) {
+                        Button(action: onOpenCalibration) {
+                            Image(systemName: "airpods.gen4")
+                        }
+                        .accessibilityLabel("Gesture Calibration")
                     }
-                    .accessibilityLabel("Debug Settings")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        isCreatingNewPlan = true
-                    } label: {
-                        Image(systemName: "plus")
+                    HStack(spacing: 12) {
+                        Menu {
+                            Button("Dorm Test", systemImage: "figure.jumprope") {
+                                onStartPlan(.dormTest)
+                            }
+                            Button("Home Test", systemImage: "house") {
+                                onStartPlan(.homeTest)
+                            }
+                            Button("Load Starter Plans", systemImage: "tray.and.arrow.down") {
+                                coordinator.loadStarterGymTestPlans()
+                            }
+                            Button("Debug Settings", systemImage: "slider.horizontal.3", action: onOpenDebug)
+                        } label: {
+                            Image(systemName: "ellipsis")
+                        }
+                        .accessibilityLabel("More")
+
+                        Button {
+                            isCreatingNewPlan = true
+                        } label: {
+                            Image(systemName: "plus")
+                        }
+                        .accessibilityLabel("New Plan")
                     }
-                    .accessibilityLabel("New Plan")
                 }
             }
             .sheet(isPresented: $isCreatingNewPlan) {
@@ -80,6 +111,28 @@ struct PlanListView: View {
     }
 }
 
+extension WorkoutPlan {
+    static var dormTest: WorkoutPlan {
+        WorkoutPlan(name: "Dorm Test", blocks: [
+            ExerciseBlock(exerciseName: "Hops in Place", imuLabel: "hops_in_place", sets: 1,
+                          kind: .timed, targetDuration: 30, restSeconds: 0),
+            ExerciseBlock(exerciseName: "Push-Up", imuLabel: "push_up", sets: 1,
+                          kind: .reps, targetReps: 20, restSeconds: 0),
+            ExerciseBlock(exerciseName: "Bodyweight Squat", imuLabel: "squat", sets: 1,
+                          kind: .reps, targetReps: 20, restSeconds: 0)
+        ])
+    }
+
+    static var homeTest: WorkoutPlan {
+        WorkoutPlan(name: "Home Test", blocks: [
+            ExerciseBlock(exerciseName: "Push-Up", imuLabel: "push_up", sets: 3,
+                          kind: .reps, targetReps: 5, restSeconds: 10),
+            ExerciseBlock(exerciseName: "Jump Rope (Single-Under)", imuLabel: "jump_rope_single", sets: 2,
+                          kind: .timed, targetDuration: 15, restSeconds: 10)
+        ])
+    }
+}
+
 private struct PlanRowCard: View {
     let plan: WorkoutPlan
     let onStart: () -> Void
@@ -91,7 +144,7 @@ private struct PlanRowCard: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(plan.name.isEmpty ? "Untitled Plan" : plan.name)
                         .font(.headline)
-                    Text("\(plan.blocks.count) exercises · \(plan.totalSets) sets · ~\(plan.estimatedMinutes) min")
+                    Text("\(plan.totalSets) sets · ~\(plan.estimatedMinutes) min")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -102,28 +155,10 @@ private struct PlanRowCard: View {
             }
 
             if !plan.blocks.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(plan.blocks.prefix(4)) { block in
-                        HStack(spacing: 8) {
-                            Image(systemName: block.symbolName)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .frame(width: 18)
-                            Text(block.exerciseName)
-                                .font(.subheadline)
-                                .lineLimit(1)
-                            Spacer()
-                            Text(block.summaryText)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    if plan.blocks.count > 4 {
-                        Text("+\(plan.blocks.count - 4) more")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
+                Text(plan.blocks.map(\.exerciseName).joined(separator: " · "))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
             }
 
             Button(action: onStart) {
