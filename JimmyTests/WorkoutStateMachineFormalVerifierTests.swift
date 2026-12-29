@@ -556,7 +556,8 @@ final class WorkoutStateMachineFormalVerifierTests: XCTestCase {
         XCTAssertNil(coordinator.history.first?.healthStatus)
 
         let start = Date(timeIntervalSince1970: 1_800_000_000.125)
-        let timed = try XCTUnwrap(WorkoutPlan.homeTest.blocks.last)
+        var timed = try XCTUnwrap(WorkoutPlan.homeTest.blocks.last)
+        timed.targetReps = 12 // A previous target can survive a switch to timed.
         coordinator.startWorkout(name: "Morning", blocks: [timed])
         coordinator.perform(.start, expectedVersion: coordinator.version, now: start)
         // A delayed wake crosses both deadlines. A stale Done must not start set 2.
@@ -593,6 +594,7 @@ final class WorkoutStateMachineFormalVerifierTests: XCTestCase {
         XCTAssertEqual(events.map(\.type), Array(repeating: .segment, count: 4))
         XCTAssertEqual(events.map(\.dateInterval.duration), [15, 10, 7.5, 7])
         XCTAssertEqual(events.last?.metadata?["com.seekmi.jimmy.targetSeconds"] as? Int, 15)
+        XCTAssertNil(events.last?.metadata?["com.seekmi.jimmy.targetReps"])
         XCTAssertEqual(events.last?.dateInterval.end, timeline.endedAt)
         let evening = try XCTUnwrap(history.first { $0.planName == "Evening" })
         XCTAssertEqual(evening.completedSets, 1)

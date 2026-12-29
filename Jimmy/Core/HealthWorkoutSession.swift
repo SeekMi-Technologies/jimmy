@@ -144,8 +144,12 @@ final class HealthWorkoutSession: NSObject, WorkoutSessionControlling, HKWorkout
             ]
             metadata["com.seekmi.jimmy.outcome"] = entry.outcome?.rawValue
             if entry.kind == .work {
-                metadata["com.seekmi.jimmy.targetReps"] = entry.step.targetReps
-                metadata["com.seekmi.jimmy.targetSeconds"] = entry.step.targetDuration
+                switch entry.step.kind {
+                case .reps:
+                    metadata["com.seekmi.jimmy.targetReps"] = entry.step.targetReps
+                case .timed:
+                    metadata["com.seekmi.jimmy.targetSeconds"] = entry.step.targetDuration
+                }
             }
             events.append(HKWorkoutEvent(type: .segment, dateInterval: DateInterval(start: start, end: end), metadata: metadata))
         }
