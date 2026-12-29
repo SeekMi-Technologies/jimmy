@@ -1,52 +1,44 @@
 import Foundation
 import Observation
 
-public struct LogEntry: Identifiable, Sendable {
-    public let id = UUID()
-    public let time: Date
-    public let message: String
-
-    public var formattedTime: String {
-        Self.formatter.string(from: time)
-    }
-
-    private static let formatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "HH:mm:ss.S"
-        return f
-    }()
-}
-
 @MainActor
 @Observable
 public final class WorkoutCoordinator {
     public static let shared = WorkoutCoordinator()
 
+    public let catalog: ExerciseCatalogProviding
+    public let planStore: WorkoutPlanStoring
+    public let historyStore: WorkoutHistoryStoring
+
     public let stateMachine = WorkoutStateMachine()
     public let audioEngine = AudioKeepAliveEngine()
+    public let voiceEngine: CoachVoiceProviding
     public let motionEngine = HeadphoneMotionEngine()
     public let gestureDetector = HeadGestureDetector()
-    public let imuRecorder = IMURecorder()
+    public let imuRecorder: IMURecorder
     public let liveActivity = LiveActivityManager()
 
+    public private(set) var plans: [WorkoutPlan] = []
+    public private(set) var history: [WorkoutSessionSummary] = []
+
+    public private(set) var activePlanName: String = ""
     public private(set) var snapshot: WorkoutStateSnapshot
     public private(set) var latestSample: IMUSample?
     public private(set) var isRecordingIMU: Bool = false
     public private(set) var recordedSampleCount: Int = 0
     public private(set) var lastExportedFiles: IMURecordingFiles?
-    public private(set) var logs: [LogEntry] = []
+    public private(set) var eventLogs: [String] = []
 
-    public var duckReleaseMode: DuckReleaseMode {
-        get { audioEngine.duckReleaseMode }
-        set {
-            audioEngine.duckReleaseMode = newValue
-            appendLog("Duck release mode -> \(newValue.rawValue)")
+    public var duckReleaseMode: DuckReleaseMode = .inPlaceCategoryReset {
+        didSet {
+            audioEngine.duckReleaseMode = duckReleaseMode
+            appendLog("Duck release mode -> \(duckReleaseMode.rawValue)")
         }
     }
 
-    /// Minimum active-set duration (in IMU stream seconds) before Double-Nod completion is accepted,
-    /// preventing residual head motion right after starting a set from finishing it prematurely.
-    public var activeSetDoubleNodGuardSeconds: Double = 3.5
+    /// Minimum active-set duration before an isolated single-nod can complete the set,
+    /// preventing residual head motion immediately after starting a set from finishing it prematurely.
+    public var activeSetNodGuardSeconds: Double = 3.5
 
     private var tickTask: Task<Void, Never>?
     private var completionTeardownTask: Task<Void, Never>?
@@ -56,33 +48,112 @@ public final class WorkoutCoordinator {
     private var activeSetStartSampleTs: Double?
     private var needsActiveSetGuard: Bool = false
 
-    public init() {
+    private var currentSessionStartedAt: Date?
+    private var currentSessionExerciseNames: [String] = []
+    private var completedSetsCount: Int = 0
+    private var hasPersistedCurrentSession: Bool = false
+
+    public init(
+        catalog: ExerciseCatalogProviding = BundledExerciseCatalog(),
+        planStore: WorkoutPlanStoring = JSONWorkoutPlanStore(),
+        historyStore: WorkoutHistoryStoring = JSONWorkoutHistoryStore(),
+        imuRecorder: IMURecorder = IMURecorder(),
+        voiceEngine: CoachVoiceProviding? = nil
+    ) {
+        self.catalog = catalog
+        self.planStore = planStore
+        self.historyStore = historyStore
+        self.imuRecorder = imuRecorder
+        self.voiceEngine = voiceEngine ?? SystemCoachVoiceEngine(audioEngine: self.audioEngine)
         self.snapshot = stateMachine.snapshot(now: Date())
         wireCallbacks()
         registerCommandRouter()
+        reloadPersistedData()
+    }
+
+    public func reloadPersistedData() {
+        do {
+            plans = try planStore.loadPlans()
+        } catch {
+            appendLog("Failed to load plans: \(error.localizedDescription)")
+        }
+        do {
+            history = try historyStore.loadSessions()
+        } catch {
+            appendLog("Failed to load history: \(error.localizedDescription)")
+        }
+    }
+
+    public func savePlan(_ plan: WorkoutPlan) {
+        var updated = plan
+        updated.updatedAt = Date()
+        do {
+            try planStore.save(updated)
+            plans = try planStore.loadPlans()
+        } catch {
+            appendLog("Failed to save plan: \(error.localizedDescription)")
+        }
+    }
+
+    public func deletePlan(id: UUID) {
+        do {
+            try planStore.delete(id: id)
+            plans = try planStore.loadPlans()
+        } catch {
+            appendLog("Failed to delete plan: \(error.localizedDescription)")
+        }
+    }
+
+    public func deleteHistorySession(id: UUID) {
+        do {
+            try historyStore.delete(id: id)
+            history = try historyStore.loadSessions()
+        } catch {
+            appendLog("Failed to delete history: \(error.localizedDescription)")
+        }
+    }
+
+    public func resolveIMUFileURL(fileName: String?) -> URL? {
+        guard let fileName, !fileName.isEmpty else { return nil }
+        let url = imuRecorder.directory.appendingPathComponent(fileName)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
     public func registerCommandRouter() {
         JimmyCommandRouter.onAdvance = { [weak self] in
-            guard let self else { return "Jimmy 未就绪" }
+            guard let self else { return "Jimmy is not ready." }
             return self.handlePrimaryAdvance(source: "Siri / LiveActivity")
         }
         JimmyCommandRouter.onAddRestSeconds = { [weak self] seconds in
-            guard let self else { return "Jimmy 未就绪" }
+            guard let self else { return "Jimmy is not ready." }
             return self.handleAddRestTime(seconds: seconds, source: "Siri")
         }
         JimmyCommandRouter.onSkipExercise = { [weak self] in
-            guard let self else { return "Jimmy 未就绪" }
+            guard let self else { return "Jimmy is not ready." }
             return self.handleSkipExercise(source: "Siri")
         }
     }
 
-    public func startDemoWorkout(blocks: [ExerciseBlock] = DemoWorkout.stage1Sample) {
+    public func startWorkout(plan: WorkoutPlan) {
+        startWorkout(name: plan.name.isEmpty ? "Workout" : plan.name, blocks: plan.blocks)
+    }
+
+    public func startWorkout(name: String, blocks: [ExerciseBlock]) {
+        guard !blocks.isEmpty else { return }
         completionTeardownTask?.cancel()
         completionTeardownTask = nil
-        if isRecordingIMU {
-            stopIMURecording()
+        let previousFiles = isRecordingIMU ? stopIMURecording() : nil
+        if stateMachine.phase == .completed {
+            persistCurrentSessionIfNeeded(files: previousFiles)
         }
+
+        activePlanName = name
+        currentSessionStartedAt = Date()
+        currentSessionExerciseNames = blocks.map(\.exerciseName)
+        completedSetsCount = 0
+        hasPersistedCurrentSession = false
+
+        gestureDetector.reset()
         audioEngine.startKeepAlive()
         motionEngine.start()
         startIMURecordingIfNeeded()
@@ -90,26 +161,33 @@ public final class WorkoutCoordinator {
         let events = stateMachine.startWorkout(blocks: blocks, now: Date())
         handleEvents(events)
         refreshSnapshot()
-        liveActivity.start(with: makeContentState(), title: "Jimmy Stage 1")
+        liveActivity.start(with: makeContentState(), title: name)
         startTickLoop()
     }
 
-    public func stopWorkout() {
+    public func stopWorkout(saveHistory: Bool = true) {
         completionTeardownTask?.cancel()
         completionTeardownTask = nil
-        tearDownBackgroundCapture()
+        let files = tearDownBackgroundCapture()
+        if saveHistory {
+            persistCurrentSessionIfNeeded(files: files)
+        }
         _ = stateMachine.startWorkout(blocks: [], now: Date())
+        currentSessionStartedAt = nil
+        activePlanName = ""
         refreshSnapshot()
         appendLog("Workout stopped")
     }
 
-    private func tearDownBackgroundCapture() {
+    @discardableResult
+    private func tearDownBackgroundCapture() -> IMURecordingFiles? {
         tickTask?.cancel()
         tickTask = nil
         liveActivity.endAll()
-        stopIMURecording()
+        let files = stopIMURecording()
         motionEngine.stop()
         audioEngine.stopKeepAlive()
+        return files
     }
 
     @discardableResult
@@ -117,26 +195,29 @@ public final class WorkoutCoordinator {
         let now = Date()
         switch snapshot.phase {
         case .idle, .completed:
-            startDemoWorkout()
-            return "已开始 Jimmy 训练"
+            if let firstPlan = plans.first, !firstPlan.blocks.isEmpty {
+                startWorkout(plan: firstPlan)
+                return "Started \(firstPlan.name)"
+            }
+            return "Create a workout plan first."
         case .ready, .rest:
             let events = stateMachine.triggerStart(now: now)
             handleEvents(events)
             refreshSnapshot(forceLiveActivity: true)
             appendLog("[\(source)] Triggered Start")
-            return "开始\(snapshot.currentStep?.exerciseName ?? "训练")"
+            return "Started \(snapshot.currentStep?.exerciseName ?? "set")"
         case .active:
             let events = stateMachine.completeActiveSet(now: now)
             handleEvents(events)
             refreshSnapshot(forceLiveActivity: true)
             appendLog("[\(source)] Completed Set")
-            return "本组完成"
+            return "Set complete"
         case .paused:
             let events = stateMachine.resume(now: now)
             handleEvents(events)
             refreshSnapshot(forceLiveActivity: true)
             appendLog("[\(source)] Resumed")
-            return "已恢复训练"
+            return "Resumed workout"
         }
     }
 
@@ -145,21 +226,20 @@ public final class WorkoutCoordinator {
         let events = stateMachine.addRestTime(seconds: seconds, now: Date())
         guard !events.isEmpty else {
             appendLog("[\(source)] AddRestTime ignored in phase \(snapshot.phase.rawValue)")
-            return "当前不在休息或准备阶段"
+            return "Not resting right now."
         }
         handleEvents(events)
         refreshSnapshot(forceLiveActivity: true)
-        return "已多歇 \(seconds / 60) 分钟"
+        return "Added \(seconds) seconds of rest"
     }
 
     @discardableResult
     public func handleSkipExercise(source: String = "UI") -> String {
         let events = stateMachine.skipCurrentExercise(now: Date())
-        guard !events.isEmpty else { return "当前没有可跳过的动作" }
+        guard !events.isEmpty else { return "No exercise to skip." }
         handleEvents(events)
         refreshSnapshot(forceLiveActivity: true)
-        appendLog("[\(source)] Skipped exercise")
-        return "已跳过，进入\(snapshot.currentStep?.exerciseName ?? "结束")"
+        return "Skipped exercise"
     }
 
     public func handleUndoCompletion(source: String = "UI") {
@@ -175,60 +255,56 @@ public final class WorkoutCoordinator {
         guard !events.isEmpty else { return }
         handleEvents(events)
         refreshSnapshot(forceLiveActivity: true)
-        appendLog("[\(source)] Paused (\(reason.displayTitle))")
+        appendLog("[\(source)] Paused (\(reason.rawValue))")
     }
 
-    public func testDuckSpeak(_ phrase: String) {
-        if !audioEngine.isKeepAliveRunning {
-            audioEngine.startKeepAlive()
-        }
-        audioEngine.speakCue(phrase)
-    }
-
-    public func testChime(_ kind: ChimeKind) {
-        audioEngine.playChime(kind)
-        appendLog("Played chime: \(kind.rawValue)")
-    }
-
-    public func openTestResponseWindow() {
-        _ = stateMachine.openResponseWindow(now: Date())
-        audioEngine.speakCue("准备好了吗")
-        refreshSnapshot(forceLiveActivity: true)
-        appendLog("Opened 7s gesture response window")
+    public func testDuckingAnnouncement() {
+        voiceEngine.speak("15 seconds left. Next up, Weighted Pull-Up, set 2.")
     }
 
     public func runMockGesture(_ script: MockGestureScript) {
-        if !isRecordingIMU {
+        motionEngine.runMockScript(script)
+    }
+
+    public func toggleIMURecording() {
+        if isRecordingIMU {
+            _ = stopIMURecording()
+        } else {
             startIMURecordingIfNeeded()
         }
-        motionEngine.runMockScript(script)
     }
 
     public func startIMURecordingIfNeeded() {
         guard !isRecordingIMU else { return }
         do {
-            let urls = try imuRecorder.startSession(tag: "stage1")
+            let rawTag = BundledExerciseCatalog.normalizeIMULabel(activePlanName.isEmpty ? "workout" : activePlanName)
+            let tag = String(rawTag.prefix(40))
+            let urls = try imuRecorder.startSession(tag: tag)
             isRecordingIMU = true
             recordedSampleCount = 0
             appendLog("IMU recording started -> \(urls.csvURL.lastPathComponent)")
         } catch {
-            appendLog("IMU recording start failed: \(error.localizedDescription)")
+            appendLog("IMU recorder start failed: \(error.localizedDescription)")
         }
     }
 
-    public func stopIMURecording() {
-        guard isRecordingIMU else { return }
+    @discardableResult
+    public func stopIMURecording() -> IMURecordingFiles? {
+        guard isRecordingIMU else { return nil }
+        let files = imuRecorder.stopSession()
         isRecordingIMU = false
-        if let files = imuRecorder.stopSession() {
+        if let files {
             lastExportedFiles = files
             recordedSampleCount = files.sampleCount
-            if let err = files.writeErrorMessage {
-                appendLog("IMU saved with write error (\(err)): \(files.sampleCount) written, \(files.droppedSampleCount) dropped")
-            } else {
-                appendLog("IMU saved: \(files.sampleCount) samples (\(files.csvURL.lastPathComponent))")
+            if files.droppedSampleCount > 0 {
+                appendLog("IMU recording warning: \(files.droppedSampleCount) samples dropped (\(files.writeErrorMessage ?? "unknown error"))")
             }
+            appendLog("IMU recording saved: \(files.sampleCount) samples (\(files.csvURL.lastPathComponent))")
         }
+        return files
     }
+
+    // MARK: - Private Wiring
 
     private func wireCallbacks() {
         audioEngine.onLog = { [weak self] msg in
@@ -251,7 +327,8 @@ public final class WorkoutCoordinator {
             self?.appendLog(msg)
         }
         motionEngine.currentLabelProvider = { [weak self] in
-            self?.snapshot.activeIMULabel ?? "idle"
+            guard let self else { return ("idle", 0) }
+            return (self.snapshot.activeIMULabel, self.snapshot.activeSetIndex)
         }
         motionEngine.onConnectionChanged = { [weak self] connected in
             guard let self else { return }
@@ -264,10 +341,6 @@ public final class WorkoutCoordinator {
         motionEngine.onSample = { [weak self] sample in
             self?.handleIncomingIMUSample(sample)
         }
-
-        liveActivity.onLog = { [weak self] msg in
-            self?.appendLog(msg)
-        }
     }
 
     private func promptResumeIfPaused(now: Date = Date()) {
@@ -275,7 +348,7 @@ public final class WorkoutCoordinator {
         guard now.timeIntervalSince(lastResumePromptAt) >= 3.0 else { return }
         lastResumePromptAt = now
         _ = stateMachine.openResponseWindow(now: now)
-        audioEngine.speakCue("继续吗")
+        voiceEngine.speak(CoachCueFormatter.resumePrompt())
         refreshSnapshot(forceLiveActivity: true)
     }
 
@@ -288,111 +361,78 @@ public final class WorkoutCoordinator {
 
         let now = Date()
         let snap = stateMachine.snapshot(now: now)
-        let allowActiveDoubleNod: Bool
-        if snap.phase == .active {
+        let allowNod: Bool
+        let allowShake: Bool
+
+        switch snap.phase {
+        case .ready:
+            activeSetStartedAt = nil
+            activeSetStartSampleTs = nil
+            allowNod = true
+            allowShake = true
+        case .active:
+            allowShake = false
             if needsActiveSetGuard {
                 if activeSetStartSampleTs == nil {
                     activeSetStartSampleTs = sample.ts
                 }
                 let sampleElapsed = activeSetStartSampleTs.map { sample.ts - $0 } ?? 0
                 let wallElapsed = activeSetStartedAt.map { now.timeIntervalSince($0) } ?? 0
-                if sampleElapsed >= activeSetDoubleNodGuardSeconds ||
-                    wallElapsed >= activeSetDoubleNodGuardSeconds {
+                if sampleElapsed >= activeSetNodGuardSeconds ||
+                    wallElapsed >= activeSetNodGuardSeconds {
                     needsActiveSetGuard = false
-                    allowActiveDoubleNod = true
+                    allowNod = true
                 } else {
-                    allowActiveDoubleNod = false
+                    allowNod = false
                 }
             } else {
-                allowActiveDoubleNod = true
+                allowNod = true
             }
-        } else {
+        case .rest:
             activeSetStartedAt = nil
             activeSetStartSampleTs = nil
-            allowActiveDoubleNod = false
+            allowNod = false
+            allowShake = snap.canUndoCompletion
+        case .paused:
+            activeSetStartedAt = nil
+            activeSetStartSampleTs = nil
+            allowNod = true
+            allowShake = false
+        case .completed:
+            activeSetStartedAt = nil
+            activeSetStartSampleTs = nil
+            allowNod = false
+            allowShake = snap.canUndoCompletion
+        case .idle:
+            activeSetStartedAt = nil
+            activeSetStartSampleTs = nil
+            allowNod = false
+            allowShake = false
         }
 
         let gesture = gestureDetector.process(
             sample: sample,
-            isResponseWindowOpen: snap.isInResponseWindow,
-            isActiveSet: allowActiveDoubleNod,
-            isUndoWindowOpen: snap.canUndoCompletion
+            allowNod: allowNod,
+            allowShake: allowShake
         )
         guard let gesture else { return }
 
         switch gesture {
-        case .singleNod:
-            appendLog("Gesture detected: Single Nod")
-            audioEngine.playChime(.confirm)
-            if snap.phase == .paused {
-                _ = handlePrimaryAdvance(source: "SingleNod")
-            } else if snap.phase == .ready {
-                _ = handlePrimaryAdvance(source: "SingleNod")
-            }
-        case .doubleNod:
-            appendLog("Gesture detected: Double Nod")
-            if snap.phase == .active {
-                _ = handlePrimaryAdvance(source: "DoubleNod")
+        case .nod:
+            appendLog("Gesture detected: Nod")
+            switch snap.phase {
+            case .ready, .paused, .active:
+                _ = handlePrimaryAdvance(source: "Nod")
+            default:
+                break
             }
         case .shake:
             appendLog("Gesture detected: Shake")
             if snap.canUndoCompletion {
-                audioEngine.playChime(.undo)
                 handleUndoCompletion(source: "ShakeUndo")
-            } else if snap.isInResponseWindow && snap.phase == .ready {
+            } else if snap.phase == .ready {
                 audioEngine.playChime(.confirm)
                 _ = handleSkipExercise(source: "ShakeSkip")
-            }
-        }
-    }
-
-    private func handleEvents(_ events: [StateMachineEvent]) {
-        for event in events {
-            switch event {
-            case .workoutStarted(let step):
-                audioEngine.speakCue("\(step.exerciseName)第\(step.setIndex)组")
-            case .setStarted:
-                gestureDetector.reset()
-                activeSetStartedAt = Date()
-                activeSetStartSampleTs = latestSample?.ts
-                needsActiveSetGuard = true
-                audioEngine.playChime(.confirm)
-            case .setCompleted(_, let rest):
-                audioEngine.playChime(.setDone)
-                if rest > 0 {
-                    appendLog("Entered rest: \(rest)s (3s shake to undo)")
-                }
-            case .completionUndone(let step):
-                completionTeardownTask?.cancel()
-                completionTeardownTask = nil
-                gestureDetector.reset()
-                needsActiveSetGuard = false
-                audioEngine.playChime(.undo)
-                appendLog("Restored active set: \(step.exerciseName)")
-            case .restWarning15s:
-                audioEngine.speakCue("还有15秒")
-            case .restFinished(let next):
-                audioEngine.speakCue("\(next.exerciseName)第\(next.setIndex)组")
-            case .restExtended(let added, let total):
-                audioEngine.playChime(.confirm)
-                appendLog("Rest extended +\(added)s (remaining \(total)s)")
-            case .exerciseSkipped(let skipped, let next):
-                if let next {
-                    audioEngine.speakCue("跳过\(skipped)，下一项\(next.exerciseName)")
-                }
-            case .paused(let reason):
-                appendLog("State paused: \(reason.displayTitle)")
-            case .resumed:
-                audioEngine.playChime(.confirm)
-            case .workoutCompleted:
-                audioEngine.speakCue("训练完成")
-                completionTeardownTask?.cancel()
-                completionTeardownTask = Task { @MainActor [weak self] in
-                    try? await Task.sleep(for: .seconds(WorkoutStateMachine.undoWindowDuration + 0.2))
-                    guard let self, !Task.isCancelled, self.stateMachine.phase == .completed else { return }
-                    self.tearDownBackgroundCapture()
-                    self.appendLog("Workout completed: background capture & audio keep-alive stopped")
-                }
             }
         }
     }
@@ -403,8 +443,7 @@ public final class WorkoutCoordinator {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
                 guard let self, !Task.isCancelled else { break }
-                let now = Date()
-                let events = self.stateMachine.tick(now: now)
+                let events = self.stateMachine.tick(now: Date())
                 if !events.isEmpty {
                     self.handleEvents(events)
                 }
@@ -413,10 +452,98 @@ public final class WorkoutCoordinator {
         }
     }
 
+    private func handleEvents(_ events: [StateMachineEvent]) {
+        for event in events {
+            switch event {
+            case .workoutStarted(let step):
+                voiceEngine.speak(CoachCueFormatter.workoutStarted(step: step))
+            case .setStarted:
+                gestureDetector.reset()
+                activeSetStartedAt = Date()
+                activeSetStartSampleTs = latestSample?.ts
+                needsActiveSetGuard = true
+                audioEngine.playChime(.confirm)
+            case .setCompleted(_, let rest):
+                gestureDetector.clearPendingNod()
+                completedSetsCount += 1
+                audioEngine.playChime(.setDone)
+                if rest > 0 {
+                    voiceEngine.speak(CoachCueFormatter.restStarted(seconds: rest))
+                    appendLog("Entered rest: \(rest)s (shake within 3s to undo)")
+                }
+            case .completionUndone(let step):
+                completedSetsCount = max(0, completedSetsCount - 1)
+                completionTeardownTask?.cancel()
+                completionTeardownTask = nil
+                gestureDetector.reset()
+                needsActiveSetGuard = false
+                audioEngine.playChime(.undo)
+                appendLog("Restored \(step.exerciseName) \(step.setBadge)")
+            case .restWarning15s:
+                voiceEngine.speak(CoachCueFormatter.restWarning15s())
+            case .restFinished(let nextStep):
+                gestureDetector.clearPendingNod()
+                voiceEngine.speak(CoachCueFormatter.nextSetReady(step: nextStep))
+            case .restExtended(let added, _):
+                voiceEngine.speak(CoachCueFormatter.restExtended(addedSeconds: added))
+            case .exerciseSkipped(_, let nextStep):
+                gestureDetector.clearPendingNod()
+                voiceEngine.speak(CoachCueFormatter.exerciseSkipped(nextStep: nextStep))
+            case .paused(let reason):
+                appendLog("Paused due to \(reason.displayTitle)")
+            case .resumed(let restoredPhase):
+                audioEngine.playChime(.confirm)
+                appendLog("Resumed -> \(restoredPhase.displayTitle)")
+            case .workoutCompleted:
+                voiceEngine.speak(CoachCueFormatter.workoutCompleted())
+                scheduleCompletionTeardown()
+            }
+        }
+    }
+
+    /// Keeps IMU recording and audio keep-alive active through the 3-second final-set undo window,
+    /// then persists the workout summary and releases background resources once the workout remains completed.
+    private func scheduleCompletionTeardown() {
+        completionTeardownTask?.cancel()
+        let delaySeconds = WorkoutStateMachine.undoWindowDuration + 0.5
+        completionTeardownTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(delaySeconds))
+            guard let self, !Task.isCancelled else { return }
+            guard self.stateMachine.phase == .completed else { return }
+            let files = self.tearDownBackgroundCapture()
+            self.persistCurrentSessionIfNeeded(files: files)
+            self.appendLog("Workout complete — released audio keep-alive and saved IMU session")
+        }
+    }
+
+    private func persistCurrentSessionIfNeeded(files: IMURecordingFiles?) {
+        guard !hasPersistedCurrentSession, let startedAt = currentSessionStartedAt else { return }
+        hasPersistedCurrentSession = true
+
+        let summary = WorkoutSessionSummary(
+            planName: activePlanName.isEmpty ? "Workout" : activePlanName,
+            startedAt: startedAt,
+            endedAt: Date(),
+            completedSets: completedSetsCount,
+            totalSets: stateMachine.steps.count,
+            exercises: currentSessionExerciseNames,
+            imuSampleCount: files?.sampleCount ?? recordedSampleCount,
+            droppedSampleCount: files?.droppedSampleCount ?? 0,
+            csvFileName: files?.csvURL.lastPathComponent,
+            jsonlFileName: files?.jsonlURL.lastPathComponent
+        )
+        do {
+            try historyStore.append(summary)
+            history = try historyStore.loadSessions()
+        } catch {
+            appendLog("Failed to save workout history: \(error.localizedDescription)")
+        }
+    }
+
     private func refreshSnapshot(forceLiveActivity: Bool = false) {
+        snapshot = stateMachine.snapshot(now: Date())
         let now = Date()
-        snapshot = stateMachine.snapshot(now: now)
-        if liveActivity.isActive && (forceLiveActivity || now.timeIntervalSince(lastLiveActivityUpdate) >= 1.0) {
+        if forceLiveActivity || now.timeIntervalSince(lastLiveActivityUpdate) >= 5.0 {
             lastLiveActivityUpdate = now
             liveActivity.update(with: makeContentState())
         }
@@ -424,21 +551,34 @@ public final class WorkoutCoordinator {
 
     private func makeContentState() -> JimmyActivityAttributes.ContentState {
         let step = snapshot.currentStep
+        let showsCountdown = snapshot.phase == .rest
+            || (snapshot.phase == .active && step?.kind == .timed)
+
         return JimmyActivityAttributes.ContentState(
             exerciseName: step?.exerciseName ?? "Jimmy",
-            setBadge: step?.setBadge ?? "-/-",
+            setBadge: step?.setBadge ?? "-",
+            targetBadge: step?.targetBadge ?? "",
             phase: snapshot.phase,
-            countdownSeconds: snapshot.remainingSeconds,
+            countdownSeconds: showsCountdown ? snapshot.remainingSeconds : 0,
             extraRestSeconds: snapshot.extraRestSeconds,
             pauseReason: snapshot.pauseReason,
-            isResponseWindowOpen: snapshot.isInResponseWindow
+            isResponseWindowOpen: snapshot.phase == .ready || snapshot.phase == .paused
         )
     }
 
-    private func appendLog(_ message: String) {
-        logs.insert(LogEntry(time: Date(), message: message), at: 0)
-        if logs.count > 120 {
-            logs.removeLast(logs.count - 120)
+    public func formatClock(_ totalSeconds: Int) -> String {
+        let mins = totalSeconds / 60
+        let secs = totalSeconds % 60
+        return String(format: "%02d:%02d", mins, secs)
+    }
+
+    public func appendLog(_ message: String) {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss.S"
+        let line = "[\(formatter.string(from: Date()))] \(message)"
+        eventLogs.insert(line, at: 0)
+        if eventLogs.count > 120 {
+            eventLogs.removeLast(eventLogs.count - 120)
         }
     }
 }

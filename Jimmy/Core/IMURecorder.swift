@@ -25,7 +25,7 @@ public struct IMURecordingFiles: Sendable, Equatable {
 /// Buffers 60Hz IMU samples and flushes them asynchronously to both CSV and JSONL local files.
 public final class IMURecorder: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.seekmi.jimmy.imuRecorder", qos: .utility)
-    private let directory: URL
+    public let directory: URL
     private let encoder = JSONEncoder()
 
     private var csvHandle: FileHandle?

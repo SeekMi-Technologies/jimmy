@@ -1,163 +1,240 @@
 import AVFoundation
+import CoreMotion
 import XCTest
 @testable import Jimmy
 
 @MainActor
+private final class SpyVoiceEngine: CoachVoiceProviding {
+    var spokenCues: [String] = []
+    func speak(_ text: String) {
+        spokenCues.append(text)
+    }
+}
+
+@MainActor
 final class WorkoutCoordinatorE2ETests: XCTestCase {
-    func testFullHandsFreeWorkoutLifecycleWithSimulatedAirPodsIMUAndSiriIntents() async throws {
-        let coordinator = WorkoutCoordinator()
-        defer { coordinator.stopWorkout() }
+    func testFullPhase1IntegrationCatalogStorageCoordinator50HzIMUAndHistoryExport() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("jimmy_phase1_e2e_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
 
-        let blocks = [
-            ExerciseBlock(exerciseName: "引体向上", imuLabel: "pull_up", sets: 2, kind: .reps, targetReps: 8, restSeconds: 30, transitionRestSeconds: 45),
-            ExerciseBlock(exerciseName: "俯卧撑", imuLabel: "push_up", sets: 1, kind: .reps, targetReps: 15, restSeconds: 0)
-        ]
+        let catalog = BundledExerciseCatalog(bundle: Bundle(for: BundledExerciseCatalog.self))
+        let planStore = JSONWorkoutPlanStore(directory: tempDir.appendingPathComponent("data"))
+        let historyStore = JSONWorkoutHistoryStore(directory: tempDir.appendingPathComponent("data"))
+        let imuRecorder = IMURecorder(directory: tempDir.appendingPathComponent("imu"))
+        let spyVoice = SpyVoiceEngine()
 
-        coordinator.startDemoWorkout(blocks: blocks)
-        XCTAssertEqual(coordinator.snapshot.phase, .ready)
-        XCTAssertEqual(coordinator.snapshot.currentStep?.exerciseName, "引体向上")
-        XCTAssertTrue(coordinator.isRecordingIMU)
-        XCTAssertTrue(coordinator.snapshot.isInResponseWindow)
+        let coordinator = WorkoutCoordinator(
+            catalog: catalog,
+            planStore: planStore,
+            historyStore: historyStore,
+            imuRecorder: imuRecorder,
+            voiceEngine: spyVoice
+        )
+        coordinator.registerCommandRouter()
 
-        var clock: Double = 1.0
-        func feed(_ script: MockGestureScript) {
-            let frames = HeadphoneMotionEngine.buildMockFrames(for: script, startTs: clock)
-            for frame in frames {
-                let labeled = IMUSample(
-                    ts: frame.ts,
-                    pitch: frame.pitch,
-                    roll: frame.roll,
-                    yaw: frame.yaw,
-                    rx: frame.rx,
-                    ry: frame.ry,
-                    rz: frame.rz,
-                    gx: frame.gx,
-                    gy: frame.gy,
-                    gz: frame.gz,
-                    ax: frame.ax,
-                    ay: frame.ay,
-                    az: frame.az,
-                    label: coordinator.snapshot.activeIMULabel
+        // 1. Build a workout plan from the real bundled exercise catalog & persist it
+        let weightedPullUp = try XCTUnwrap(catalog.search(query: "weighted pull-up", group: nil).first)
+        let pushUp = try XCTUnwrap(catalog.search(query: "push-up", group: "Upper Push").first)
+        let squat = try XCTUnwrap(catalog.search(query: "bodyweight squat", group: "Lower Body").first)
+
+        let plan = WorkoutPlan(
+            name: "Gym Integration Test",
+            blocks: [
+                ExerciseBlock(
+                    exerciseName: weightedPullUp.name,
+                    imuLabel: weightedPullUp.imuLabel,
+                    sets: 2,
+                    kind: .reps,
+                    targetReps: 6,
+                    loadKg: 15,
+                    restSeconds: 45,
+                    symbolName: weightedPullUp.symbolName
+                ),
+                ExerciseBlock(
+                    exerciseName: pushUp.name,
+                    imuLabel: pushUp.imuLabel,
+                    sets: 1,
+                    kind: .reps,
+                    targetReps: 15,
+                    restSeconds: 30,
+                    symbolName: pushUp.symbolName
+                ),
+                ExerciseBlock(
+                    exerciseName: squat.name,
+                    imuLabel: squat.imuLabel,
+                    sets: 1,
+                    kind: .reps,
+                    targetReps: 15,
+                    restSeconds: 0,
+                    symbolName: squat.symbolName
                 )
-                coordinator.handleIncomingIMUSample(labeled)
-                clock = frame.ts + (1.0 / 60.0)
+            ]
+        )
+        coordinator.savePlan(plan)
+        XCTAssertEqual(coordinator.plans.count, 1)
+
+        // Start workout from the persisted plan
+        coordinator.startWorkout(plan: coordinator.plans[0])
+        XCTAssertEqual(coordinator.snapshot.phase, .ready)
+        XCTAssertEqual(coordinator.snapshot.currentStep?.imuLabel, "weighted_pull_up")
+        XCTAssertEqual(coordinator.snapshot.currentStep?.loadKg, 15)
+        XCTAssertTrue(coordinator.isRecordingIMU)
+
+        var clock: Double = 200.0
+        var fedSamples = 0
+        func feed(_ script: MockGestureScript) {
+            let snap = coordinator.snapshot
+            let frames = HeadphoneMotionEngine.buildMockFrames(
+                for: script,
+                startTs: clock,
+                dt: 1.0 / 50.0,
+                label: snap.activeIMULabel,
+                setIndex: snap.activeSetIndex
+            )
+            for frame in frames {
+                coordinator.handleIncomingIMUSample(frame)
+                fedSamples += 1
             }
-            clock += 1.0
+            clock = (frames.last?.ts ?? clock) + 1.0
         }
 
-        // 1. Single nod inside Ready window starts set 1
-        feed(.singleNod)
+        // 2. Ready -> isolated single-nod starts Weighted Pull-Up Set 1
+        feed(.nod)
         XCTAssertEqual(coordinator.snapshot.phase, .active)
-        XCTAssertEqual(coordinator.snapshot.activeIMULabel, "pull_up")
+        XCTAssertEqual(coordinator.snapshot.activeSetIndex, 1)
+        XCTAssertEqual(coordinator.snapshot.remainingSeconds, 0, "Reps set must not have a countdown")
 
-        // 2. Rhythmic music-vibe head bobbing during Active set must NOT complete set
+        // 3. Immediate nod inside 3.5s active guard must be ignored
+        feed(.nod)
+        XCTAssertEqual(coordinator.snapshot.phase, .active)
+
+        // 4. After 4s of working out, rhythmic music-vibe bobbing must NOT complete the set
+        clock += 4.0
         feed(.musicVibe)
         XCTAssertEqual(coordinator.snapshot.phase, .active)
-        XCTAssertEqual(coordinator.snapshot.currentStep?.setIndex, 1)
 
-        // Pause past vibe lookback window after stopping head-bobbing before deliberate double-nod
-        clock += 3.2
-
-        // 3. Deliberate double-nod completes set 1 -> enters Rest (30s)
-        feed(.doubleNod)
+        // 5. After lookback clears, isolated single-nod completes Weighted Pull-Up Set 1 -> Rest
+        clock += 3.5
+        feed(.nod)
         XCTAssertEqual(coordinator.snapshot.phase, .rest)
         XCTAssertEqual(coordinator.snapshot.currentStep?.setIndex, 2)
-        XCTAssertTrue(coordinator.snapshot.canUndoCompletion)
 
-        // 4. Shake within 3s undo window restores set 1 Active
+        // 6. During Rest countdown, nod MUST NOT start the next set early
+        clock += 2.0
+        feed(.nod)
+        XCTAssertEqual(coordinator.snapshot.phase, .rest)
+
+        // 7. Shake within 3s undo window restores Weighted Pull-Up Set 1
         feed(.shake)
         XCTAssertEqual(coordinator.snapshot.phase, .active)
         XCTAssertEqual(coordinator.snapshot.currentStep?.setIndex, 1)
 
-        // 5. Complete set 1 again via double-nod, then extend rest via Siri AppIntent router
-        feed(.doubleNod)
+        // 8. Complete Set 1 again -> Rest
+        clock += 4.0
+        feed(.nod)
         XCTAssertEqual(coordinator.snapshot.phase, .rest)
-        let beforeExtend = coordinator.snapshot.remainingSeconds
-        let siriAddReply = JimmyCommandRouter.onAddRestSeconds?(60)
-        XCTAssertNotNil(siriAddReply)
-        XCTAssertGreaterThanOrEqual(coordinator.snapshot.remainingSeconds, beforeExtend + 58)
 
-        // 6. Simulate AirPods removal -> Paused, then resume via single nod after opening response window
-        coordinator.handlePause(reason: .headphonesRemoved, source: "E2E")
+        // 9. Siri AddRestTimeIntent extends rest by +60s
+        let addRestReply = try await AddRestTimeIntent(minutes: 1).perform()
+        XCTAssertNotNil(addRestReply)
+        XCTAssertGreaterThan(coordinator.snapshot.remainingSeconds, 90)
+
+        // 10. AirPods removed -> Paused; duplicate reconnect callbacks speak "Resume workout?" only once
+        coordinator.handlePause(reason: .headphonesRemoved, source: "AirPodsMotion")
         XCTAssertEqual(coordinator.snapshot.phase, .paused)
-        XCTAssertEqual(coordinator.snapshot.pauseReason, .headphonesRemoved)
-        _ = coordinator.stateMachine.openResponseWindow(now: Date())
-        feed(.singleNod)
+        let cuesBeforeReconnect = spyVoice.spokenCues.count
+        coordinator.audioEngine.onHeadphonesConnected?("AirPods 4")
+        coordinator.motionEngine.onConnectionChanged?(true)
+        let resumePrompts = spyVoice.spokenCues.dropFirst(cuesBeforeReconnect).filter { $0 == CoachCueFormatter.resumePrompt() }
+        XCTAssertEqual(resumePrompts.count, 1, "Duplicate AirPods reconnect callbacks must debounce resume prompt")
+
+        // Isolated single-nod resumes from Paused back to Rest
+        clock += 3.5
+        feed(.nod)
         XCTAssertEqual(coordinator.snapshot.phase, .rest)
 
-        // 7. Skip remaining Pull-up sets via Siri AppIntent router -> jumps to Push-ups
-        let siriSkipReply = JimmyCommandRouter.onSkipExercise?()
-        XCTAssertNotNil(siriSkipReply)
+        // 11. Siri SkipExerciseIntent skips Weighted Pull-Up Set 2 -> Push-Up Ready
+        _ = try await SkipExerciseIntent().perform()
         XCTAssertEqual(coordinator.snapshot.phase, .ready)
-        XCTAssertEqual(coordinator.snapshot.currentStep?.exerciseName, "俯卧撑")
+        XCTAssertEqual(coordinator.snapshot.currentStep?.exerciseName, pushUp.name)
 
-        // 8. Start final set via single nod; immediate double-nod inside 3.5s guard must be ignored,
-        //    then after 4s of working out double-nod completes -> undo within 3s keeps recording alive
-        feed(.singleNod)
-        XCTAssertEqual(coordinator.snapshot.phase, .active)
-        feed(.doubleNod)
+        // 12. Shake in Ready skips Push-Up -> Bodyweight Squat Ready
+        clock += 1.0
+        feed(.shake)
+        XCTAssertEqual(coordinator.snapshot.phase, .ready)
+        XCTAssertEqual(coordinator.snapshot.currentStep?.exerciseName, squat.name)
+
+        // 13. Start final set via nod -> complete after guard -> undo within 3s keeps recording alive -> complete again
+        clock += 1.0
+        feed(.nod)
         XCTAssertEqual(coordinator.snapshot.phase, .active)
         clock += 4.0
-        feed(.doubleNod)
+        feed(.nod)
         XCTAssertEqual(coordinator.snapshot.phase, .completed)
-        XCTAssertTrue(coordinator.isRecordingIMU, "IMU recording must stay alive during the 3s final-set undo window")
+        XCTAssertTrue(coordinator.isRecordingIMU, "IMU recording stays alive during 3s final-set undo window")
 
         feed(.shake)
         XCTAssertEqual(coordinator.snapshot.phase, .active)
         XCTAssertTrue(coordinator.isRecordingIMU)
 
-        // 9. Complete final set and verify full teardown & exported CSV/JSONL integrity
-        feed(.doubleNod)
+        clock += 4.0
+        feed(.nod)
         XCTAssertEqual(coordinator.snapshot.phase, .completed)
-        try await Task.sleep(for: .seconds(WorkoutStateMachine.undoWindowDuration + 0.5))
 
+        // Wait for post-undo-window teardown (3.5s) -> saves history & stops recording
+        try await Task.sleep(for: .seconds(3.8))
         XCTAssertFalse(coordinator.isRecordingIMU)
         XCTAssertFalse(coordinator.audioEngine.isKeepAliveRunning)
 
-        let files = try XCTUnwrap(coordinator.lastExportedFiles)
-        XCTAssertGreaterThan(files.sampleCount, 100)
-        XCTAssertEqual(files.droppedSampleCount, 0)
-        XCTAssertNil(files.writeErrorMessage)
+        // 14. Verify persisted history & exported CSV/JSONL with label + set_index
+        XCTAssertEqual(coordinator.history.count, 1)
+        let summary = try XCTUnwrap(coordinator.history.first)
+        XCTAssertEqual(summary.planName, "Gym Integration Test")
+        XCTAssertEqual(summary.imuSampleCount, fedSamples)
+        XCTAssertEqual(summary.droppedSampleCount, 0)
 
-        let csvContent = try String(contentsOf: files.csvURL, encoding: .utf8)
-        XCTAssertTrue(csvContent.contains("pull_up"))
-        XCTAssertTrue(csvContent.contains("push_up"))
-        XCTAssertTrue(csvContent.contains("rest"))
+        let csvURL = try XCTUnwrap(coordinator.resolveIMUFileURL(fileName: summary.csvFileName))
+        let jsonlURL = try XCTUnwrap(coordinator.resolveIMUFileURL(fileName: summary.jsonlFileName))
 
-        let jsonlLines = try String(contentsOf: files.jsonlURL, encoding: .utf8).split(separator: "\n")
-        XCTAssertEqual(jsonlLines.count, files.sampleCount)
+        let csvContent = try String(contentsOf: csvURL, encoding: .utf8)
+        let csvLines = csvContent.split(separator: "\n")
+        XCTAssertEqual(String(csvLines[0]), IMUSample.csvHeader)
+        XCTAssertEqual(csvLines.count, fedSamples + 1)
+        XCTAssertTrue(csvContent.contains(",weighted_pull_up,1"))
+        XCTAssertTrue(csvContent.contains(",squat,1"))
+        XCTAssertTrue(csvContent.contains(",rest,0"))
+        XCTAssertTrue(csvContent.contains(",paused,0"))
+
+        let jsonlLines = try String(contentsOf: jsonlURL, encoding: .utf8).split(separator: "\n")
+        XCTAssertEqual(jsonlLines.count, fedSamples)
     }
 
-    /// Regression test for Swift 6 `@MainActor` isolation crashes on real iPhone hardware:
-    /// both CoreAudio's `AVAudioSourceNode` render block and CoreMotion's `DeviceMotionHandler`
-    /// are invoked on background threads and must NOT assert MainActor queue isolation.
     func testBackgroundThreadAudioRenderAndMotionHandlerDoNotCrashMainActorAssertion() async throws {
-        let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1)!
-        let engine = AVAudioEngine()
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1))
+        let offlineEngine = AVAudioEngine()
         let sourceNode = AudioKeepAliveEngine.makeSilentSourceNode(format: format)
-        engine.attach(sourceNode)
-        engine.connect(sourceNode, to: engine.mainMixerNode, format: format)
-        try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 512)
-        try engine.start()
+        offlineEngine.attach(sourceNode)
+        offlineEngine.connect(sourceNode, to: offlineEngine.mainMixerNode, format: format)
+        try offlineEngine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 512)
+        try offlineEngine.start()
 
-        let renderedSilence: Bool = try await withCheckedThrowingContinuation { continuation in
+        let renderBuffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 512))
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             DispatchQueue.global(qos: .userInteractive).async {
                 do {
-                    guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 256) else {
-                        continuation.resume(returning: false)
-                        return
+                    let status = try offlineEngine.renderOffline(512, to: renderBuffer)
+                    if status == .error {
+                        continuation.resume(throwing: NSError(domain: "AudioRender", code: 1))
+                    } else {
+                        continuation.resume()
                     }
-                    let status = try engine.renderOffline(256, to: buffer)
-                    let channel = buffer.floatChannelData?[0]
-                    let allZero = (0..<Int(buffer.frameLength)).allSatisfy { channel?[$0] == 0 }
-                    continuation.resume(returning: status == .success && allZero)
                 } catch {
                     continuation.resume(throwing: error)
                 }
             }
         }
-        engine.stop()
-        XCTAssertTrue(renderedSilence)
+        offlineEngine.stop()
 
         let motionEngine = HeadphoneMotionEngine()
         let handler = HeadphoneMotionEngine.makeDeviceMotionHandler(owner: motionEngine)

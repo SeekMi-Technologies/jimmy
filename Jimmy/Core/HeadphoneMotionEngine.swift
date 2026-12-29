@@ -2,10 +2,9 @@ import CoreMotion
 import Foundation
 
 public enum MockGestureScript: String, CaseIterable, Sendable {
-    case singleNod = "Single Nod"
-    case doubleNod = "Double Nod"
-    case shake = "Shake"
-    case musicVibe = "Music Vibe (4s bob)"
+    case nod = "Nod (Yes)"
+    case shake = "Shake (No)"
+    case musicVibe = "Music Vibe (Bob)"
 }
 
 @MainActor
@@ -18,7 +17,7 @@ public final class HeadphoneMotionEngine: NSObject {
     public private(set) var isConnected: Bool = false
     public private(set) var isStreaming: Bool = false
     public private(set) var measuredHz: Double = 0
-    public var currentLabelProvider: (() -> String)?
+    public var currentLabelProvider: (() -> (label: String, setIndex: Int))?
 
     private let motionManager = CMHeadphoneMotionManager()
     private let motionQueue: OperationQueue = {
@@ -88,7 +87,7 @@ public final class HeadphoneMotionEngine: NSObject {
 
             Task { @MainActor [weak owner] in
                 guard let owner else { return }
-                let label = owner.currentLabelProvider?() ?? "idle"
+                let meta = owner.currentLabelProvider?() ?? (label: "idle", setIndex: 0)
                 let sample = IMUSample(
                     ts: ts,
                     pitch: pitch,
@@ -103,7 +102,8 @@ public final class HeadphoneMotionEngine: NSObject {
                     ax: ax,
                     ay: ay,
                     az: az,
-                    label: label
+                    label: meta.label,
+                    setIndex: meta.setIndex
                 )
                 owner.recordRateAndEmit(sample)
             }
@@ -121,7 +121,7 @@ public final class HeadphoneMotionEngine: NSObject {
         onLog?("Headphone motion streaming stopped")
     }
 
-    /// Generates a synthetic 60Hz IMU burst for Simulator E2E verification.
+    /// Generates a synthetic 50Hz IMU burst for Simulator E2E verification.
     public func runMockScript(_ script: MockGestureScript) {
         guard !motionManager.isDeviceMotionActive else {
             onLog?("Ignored mock script (\(script.rawValue)) while real AirPods IMU is streaming")
@@ -131,12 +131,13 @@ public final class HeadphoneMotionEngine: NSObject {
         onLog?("Mock IMU script: \(script.rawValue)")
         mockTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            let dt = 1.0 / 60.0
+            let dt = 1.0 / 50.0
             let startTs = max(self.mockTs + 1.0, ProcessInfo.processInfo.systemUptime)
             let frames = Self.buildMockFrames(for: script, startTs: startTs, dt: dt)
             for frame in frames {
                 if Task.isCancelled { break }
                 self.mockTs = frame.ts
+                let meta = self.currentLabelProvider?() ?? (label: frame.label, setIndex: frame.setIndex)
                 let labeled = IMUSample(
                     ts: frame.ts,
                     pitch: frame.pitch,
@@ -151,10 +152,11 @@ public final class HeadphoneMotionEngine: NSObject {
                     ax: frame.ax,
                     ay: frame.ay,
                     az: frame.az,
-                    label: self.currentLabelProvider?() ?? frame.label
+                    label: meta.label,
+                    setIndex: meta.setIndex
                 )
                 self.recordRateAndEmit(labeled)
-                try? await Task.sleep(for: .milliseconds(16))
+                try? await Task.sleep(for: .milliseconds(20))
             }
         }
     }
@@ -171,11 +173,17 @@ public final class HeadphoneMotionEngine: NSObject {
         onSample?(sample)
     }
 
-    nonisolated public static func buildMockFrames(for script: MockGestureScript, startTs: Double, dt: Double = 1.0 / 60.0) -> [IMUSample] {
+    nonisolated public static func buildMockFrames(
+        for script: MockGestureScript,
+        startTs: Double,
+        dt: Double = 1.0 / 50.0,
+        label: String? = nil,
+        setIndex: Int = 0
+    ) -> [IMUSample] {
         var result: [IMUSample] = []
         var ts = startTs
 
-        func appendSamples(count: Int, rxAt: (Int) -> Double = { _ in 0 }, rzAt: (Int) -> Double = { _ in 0 }, label: String) {
+        func appendSamples(count: Int, rxAt: (Int) -> Double = { _ in 0 }, rzAt: (Int) -> Double = { _ in 0 }, tag: String) {
             for i in 0..<count {
                 let rx = rxAt(i)
                 let rz = rzAt(i)
@@ -194,45 +202,39 @@ public final class HeadphoneMotionEngine: NSObject {
                         ax: 0,
                         ay: 0,
                         az: 0,
-                        label: label
+                        label: label ?? tag,
+                        setIndex: setIndex
                     )
                 )
                 ts += dt
             }
         }
 
-        func appendNodPulse(amplitude: Double = 2.6, label: String) {
-            // 6 frames down, 6 frames up (~0.2s total)
-            appendSamples(count: 6, rxAt: { i in sin(Double(i + 1) / 7.0 * .pi) * -amplitude }, label: label)
-            appendSamples(count: 6, rxAt: { i in sin(Double(i + 1) / 7.0 * .pi) * amplitude }, label: label)
+        func appendNodPulse(amplitude: Double = 2.4, tag: String) {
+            appendSamples(count: 6, rxAt: { i in sin(Double(i + 1) / 7.0 * .pi) * -amplitude }, tag: tag)
+            appendSamples(count: 6, rxAt: { i in sin(Double(i + 1) / 7.0 * .pi) * amplitude }, tag: tag)
         }
 
-        func appendShakePulse(amplitude: Double = 3.0, label: String) {
+        func appendShakePulse(amplitude: Double = 3.0, tag: String) {
             // AirPods 4 yaw (left-right shake) is on the rz axis.
-            appendSamples(count: 7, rzAt: { i in sin(Double(i + 1) / 8.0 * .pi) * -amplitude }, label: label)
-            appendSamples(count: 7, rzAt: { i in sin(Double(i + 1) / 8.0 * .pi) * amplitude }, label: label)
+            appendSamples(count: 7, rzAt: { i in sin(Double(i + 1) / 8.0 * .pi) * -amplitude }, tag: tag)
+            appendSamples(count: 7, rzAt: { i in sin(Double(i + 1) / 8.0 * .pi) * amplitude }, tag: tag)
         }
 
         switch script {
-        case .singleNod:
-            appendSamples(count: 10, label: "nod")
-            appendNodPulse(label: "nod")
-            appendSamples(count: 15, label: "nod")
-        case .doubleNod:
-            appendSamples(count: 10, label: "nod")
-            appendNodPulse(label: "nod")
-            appendSamples(count: 14, label: "nod") // ~0.23s gap
-            appendNodPulse(label: "nod")
-            appendSamples(count: 42, label: "nod") // ~0.70s trailing stillness to confirm double-nod
+        case .nod:
+            appendSamples(count: 8, tag: "nod")
+            appendNodPulse(tag: "nod")
+            appendSamples(count: 30, tag: "nod") // 0.60s trailing stillness confirms isolated single-nod
         case .shake:
-            appendSamples(count: 10, label: "shake")
-            appendShakePulse(label: "shake")
-            appendSamples(count: 15, label: "shake")
+            appendSamples(count: 8, tag: "shake")
+            appendShakePulse(tag: "shake")
+            appendSamples(count: 12, tag: "shake")
         case .musicVibe:
-            // 6 continuous rhythmic head-bobs spaced ~0.45s apart (130 BPM vibe)
+            // 6 rhythmic head-bobs spaced ~0.46s apart (130 BPM)
             for _ in 0..<6 {
-                appendNodPulse(amplitude: 2.3, label: "vibe")
-                appendSamples(count: 15, label: "vibe")
+                appendNodPulse(amplitude: 2.3, tag: "vibe")
+                appendSamples(count: 12, tag: "vibe")
             }
         }
         return result
