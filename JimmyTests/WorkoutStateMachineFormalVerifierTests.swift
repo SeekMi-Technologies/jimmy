@@ -592,6 +592,7 @@ final class WorkoutStateMachineFormalVerifierTests: XCTestCase {
         let events = HealthWorkoutSession.events(for: timeline)
         XCTAssertEqual(events.map(\.type), Array(repeating: .segment, count: 4))
         XCTAssertEqual(events.map(\.dateInterval.duration), [15, 10, 7.5, 7])
+        XCTAssertEqual(events.last?.metadata?["com.seekmi.jimmy.targetSeconds"] as? Int, 15)
         XCTAssertEqual(events.last?.dateInterval.end, timeline.endedAt)
         let evening = try XCTUnwrap(history.first { $0.planName == "Evening" })
         XCTAssertEqual(evening.completedSets, 1)
