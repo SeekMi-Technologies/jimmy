@@ -417,9 +417,14 @@ final class WorkoutStateMachineFormalVerifierTests: XCTestCase {
             coordinator.stopWorkout(saveHistory: false)
             try? FileManager.default.removeItem(at: directory)
         }
-        let plan = WorkoutPlan.homeTest
+        var plan = WorkoutPlan.homeTest
+        plan.scheduledFor = Date()
         coordinator.savePlan(plan)
+        var future = WorkoutPlan.dormTest
+        future.scheduledFor = Calendar.current.date(byAdding: .day, value: 1, to: Date())
+        coordinator.savePlan(future)
         _ = try await AdvanceWorkoutIntent().perform()
+        XCTAssertEqual(coordinator.activePlanName, plan.name)
         XCTAssertEqual(spy.startCalls.last?.source, .liveActivityIntent)
         coordinator.stopWorkout(saveHistory: false)
         coordinator.startWorkout(plan: plan)

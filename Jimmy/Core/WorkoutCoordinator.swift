@@ -341,7 +341,9 @@ public final class WorkoutCoordinator {
         if let action = snapshot.phase.primaryAction {
             return perform(action, expectedVersion: version, source: source)
         }
-        guard let plan = plans.first, !plan.blocks.isEmpty else { return "Create a workout plan first." }
+        let today = plans.first { $0.scheduledFor.map(Calendar.current.isDateInToday) == true }
+        guard let plan = today ?? plans.first(where: { $0.scheduledFor == nil }),
+              !plan.blocks.isEmpty else { return "Choose a workout plan for today." }
         startWorkout(plan: plan, source: startSource)
         return "Started \(plan.name)"
     }
