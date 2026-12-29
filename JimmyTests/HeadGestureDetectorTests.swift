@@ -35,7 +35,7 @@ final class HeadGestureDetectorTests: XCTestCase {
 
         XCTAssertTrue(
             feedFrames(frames, into: detector, allowNod: false, allowShake: false).isEmpty,
-            "Double nod must never fire when allowNod is false (e.g. during rest or timed sets)"
+            "Double nod must never fire when allowNod is false"
         )
 
         detector.reset()

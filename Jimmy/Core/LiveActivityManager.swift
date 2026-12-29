@@ -17,7 +17,7 @@ public protocol LiveActivityClient: AnyObject {
     func update(with state: JimmyActivityAttributes.ContentState)
     func reconcile(with state: JimmyActivityAttributes.ContentState)
     func flush() async
-    func endAll()
+    @discardableResult func endAll() -> Task<Void, Never>?
 }
 
 @MainActor
@@ -37,6 +37,7 @@ public final class LiveActivityManager: LiveActivityClient {
     private var delivery: Task<Void, Never>?
     private var retry: Task<Void, Never>?
     private var observer: Task<Void, Never>?
+    private var contentObserver: Task<Void, Never>?
 
     public init() {}
 
@@ -80,7 +81,7 @@ public final class LiveActivityManager: LiveActivityClient {
         while let delivery { await delivery.value }
     }
 
-    private func sendPending(verify: Bool = true) {
+    private func sendPending(retryingVersion: UUID? = nil) {
         guard delivery == nil, let state = pending, !dismissed else { return }
         guard let card else {
             request(state)
@@ -102,7 +103,8 @@ public final class LiveActivityManager: LiveActivityClient {
                 self.delivery = nil
                 return
             }
-            self.log("submitting", latest)
+            let isRetry = retryingVersion != nil && retryingVersion == latest.version
+            self.log(isRetry ? "retrying" : "submitting", latest)
             await card.update(ActivityContent(state: latest, staleDate: nil))
             guard !Task.isCancelled, self.card?.id == card.id else { return }
             self.delivery = nil
@@ -110,26 +112,40 @@ public final class LiveActivityManager: LiveActivityClient {
                 self.handleTermination(card)
                 return
             }
-            self.log("submitted", latest)
             if self.pending == latest {
                 self.pending = nil
-                if verify { self.verifySubmission(latest, id: card.id) }
+                self.verifySubmission(latest, id: card.id, canRetry: !isRetry)
             }
             self.sendPending()
         }
     }
 
-    // update() returns Void. Check the system's content once after propagation,
-    // and resend only the newest version if the system still holds an older one.
-    private func verifySubmission(_ state: State, id: String) {
+    // Both accepted and rejected updates return Void. Read back even after a retry.
+    private func verifySubmission(_ state: State, id: String, canRetry: Bool) {
+        verification?.cancel()
         verification = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            do { try await Task.sleep(for: .milliseconds(canRetry ? 400 : 1000)) } catch { return }
             guard let self, self.card?.id == id, self.latest == state else { return }
             let systemCard = Card.activities.first { $0.id == id }
-            guard systemCard?.content.state.version != state.version else { return }
-            self.log("retrying", state)
+            if let systemCard {
+                let observed = systemCard.content.state
+                if observed.version == state.version {
+                    self.log("verified", state)
+                    return
+                }
+                self.card = systemCard
+                let seen = observed.version?.uuidString.prefix(8) ?? "-"
+                self.log("mismatch (read \(seen) \(observed.phase.rawValue))", state)
+            } else {
+                self.log("missing from list", state)
+            }
+            // Reconcile the latest value again on HealthKit running or foreground.
+            guard canRetry else {
+                self.log("unconfirmed after retry", state)
+                return
+            }
             self.pending = state
-            self.sendPending(verify: false)
+            self.sendPending(retryingVersion: state.version)
         }
     }
 
@@ -139,7 +155,8 @@ public final class LiveActivityManager: LiveActivityClient {
             log("waiting for foreground", state)
             return
         }
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
+        let authorization = ActivityAuthorizationInfo()
+        guard authorization.areActivitiesEnabled else {
             log("disabled", state)
             return
         }
@@ -151,7 +168,13 @@ public final class LiveActivityManager: LiveActivityClient {
             )
             card = activity
             pending = nil
-            log("started", state)
+            log("started frequentPushesEnabled=\(authorization.frequentPushesEnabled)", state)
+            contentObserver = Task { [weak self] in
+                for await content in activity.contentUpdates {
+                    guard let self, !Task.isCancelled, self.card?.id == activity.id else { return }
+                    self.log("observed", content.state)
+                }
+            }
             observer = Task { [weak self] in
                 for await status in activity.activityStateUpdates {
                     guard let self, !Task.isCancelled, self.card?.id == activity.id else { return }
@@ -168,6 +191,8 @@ public final class LiveActivityManager: LiveActivityClient {
     }
 
     private func handleTermination(_ activity: Card) {
+        contentObserver?.cancel()
+        contentObserver = nil
         verification?.cancel()
         delivery?.cancel()
         delivery = nil
@@ -194,7 +219,10 @@ public final class LiveActivityManager: LiveActivityClient {
         }
     }
 
-    public func endAll() {
+    @discardableResult
+    public func endAll() -> Task<Void, Never>? {
+        contentObserver?.cancel()
+        contentObserver = nil
         verification?.cancel()
         verification = nil
         latest = nil
@@ -206,17 +234,18 @@ public final class LiveActivityManager: LiveActivityClient {
         delivery?.cancel()
         delivery = nil
         pending = nil
-        if let card {
-            Task {
-                await inFlight?.value
-                await card.end(nil, dismissalPolicy: .immediate)
-            }
+        guard let card else { return nil }
+        self.card = nil
+        return Task {
+            await inFlight?.value
+            await card.end(nil, dismissalPolicy: .immediate)
         }
-        card = nil
     }
 
     private func log(_ event: String, _ state: State) {
         let version = state.version?.uuidString.prefix(8) ?? "-"
-        onLog?("Live Activity \(event) \(version) \(state.phase.rawValue) \(state.setBadge)")
+        let id = card?.id.prefix(8) ?? "-"
+        let visibility = UIApplication.shared.applicationState == .active ? "foreground" : "inactive/background"
+        onLog?("Live Activity \(event) \(version) \(state.phase.rawValue) \(state.setBadge) id=\(id) \(visibility)")
     }
 }

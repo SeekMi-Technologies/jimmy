@@ -40,6 +40,16 @@ struct ActiveWorkoutView: View {
                     if let reason = state.pauseReason {
                         Text(reason.displayTitle).foregroundStyle(.secondary)
                     }
+                    switch coordinator.workoutSessionStatus {
+                    case .starting:
+                        Text("Starting Apple Health workout…")
+                            .font(.footnote)
+                    case .unavailable(let reason):
+                        Text("Lock Screen updates may stop. \(reason)")
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    default: EmptyView()
+                    }
                     WorkoutProgress(state: state)
                 }
                 Spacer()

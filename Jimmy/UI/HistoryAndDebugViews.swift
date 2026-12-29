@@ -145,6 +145,9 @@ struct DebugSheetView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else {
+                        ShareLink(item: coordinator.eventLogs.reversed().joined(separator: "\n")) {
+                            Label("Share Event Log", systemImage: "square.and.arrow.up")
+                        }
                         ForEach(coordinator.eventLogs.prefix(30), id: \.self) { line in
                             Text(line)
                                 .font(.system(.caption2, design: .monospaced))

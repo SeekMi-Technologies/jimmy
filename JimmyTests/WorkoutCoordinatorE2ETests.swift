@@ -114,11 +114,6 @@ final class WorkoutCoordinatorE2ETests: XCTestCase {
         XCTAssertEqual(coordinator.snapshot.phase, .rest)
         XCTAssertEqual(coordinator.snapshot.currentStep?.setIndex, 2)
 
-        // 5. During Rest countdown, Double Nod MUST NOT start the next set early
-        clock += 1.0
-        feed(.doubleNod)
-        XCTAssertEqual(coordinator.snapshot.phase, .rest)
-
         // Only an explicit App action can undo.
         feed(.shake)
         XCTAssertEqual(coordinator.snapshot.phase, .rest)
@@ -149,6 +144,13 @@ final class WorkoutCoordinatorE2ETests: XCTestCase {
         clock += 3.5
         feed(.doubleNod)
         XCTAssertEqual(coordinator.snapshot.phase, .rest)
+
+        // A fresh double nod ends rest without starting the next set.
+        feed(.doubleNod)
+        XCTAssertEqual(coordinator.snapshot.phase, .ready)
+        XCTAssertFalse(coordinator.snapshot.isExtraRestActive)
+        XCTAssertEqual(coordinator.snapshot.currentStep?.setIndex, 2)
+        XCTAssertEqual(coordinator.presentation.phase.primaryAction, .start)
 
         // 11. Siri SkipExerciseIntent skips Weighted Pull-Up Set 2 -> Push-Up Ready
         _ = try await SkipExerciseIntent().perform()

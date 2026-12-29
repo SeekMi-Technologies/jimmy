@@ -30,7 +30,6 @@ public extension WorkoutPhase {
         }
     }
 
-    var nodAction: WorkoutAction? { self == .rest ? nil : primaryAction }
     var canSkipSet: Bool { self == .ready || self == .rest || self == .active }
 }
 

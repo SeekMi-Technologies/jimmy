@@ -31,10 +31,21 @@ private final class SpyLiveActivityClient: LiveActivityClient {
         update(with: state)
     }
 
-    func endAll() {
+    func endAll() -> Task<Void, Never>? {
         isActive = false
         endAllCallCount += 1
+        return nil
     }
+}
+
+@MainActor
+private final class SpyWorkoutSession: WorkoutSessionControlling {
+    var onStatus: ((WorkoutSessionStatus) -> Void)?
+    var events: [WorkoutSessionStatus] = []
+    func start() { events.append(.starting) }
+    func setPaused(_ paused: Bool) { events.append(paused ? .paused : .running) }
+    func reconcile() {}
+    func end() { events.append(.idle) }
 }
 
 /// Exhaustive BFS Model Checker + Live-Activity Lock-Step Verifier for WorkoutStateMachine and WorkoutCoordinator.
@@ -450,6 +461,62 @@ final class WorkoutStateMachineFormalVerifierTests: XCTestCase {
         XCTAssertEqual(coordinator.snapshot.extraRestSeconds, 7)
         XCTAssertEqual(spy.latestState?.timerStartDate, now.addingTimeInterval(25))
         XCTAssertEqual(spy.latestState, coordinator.presentation)
+    }
+
+    @MainActor
+    func testHandsFreeWorkoutUsesOneSessionAndReconcilesTheLatestSet() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let session = SpyWorkoutSession()
+        let card = SpyLiveActivityClient()
+        let coordinator = WorkoutCoordinator(
+            planStore: JSONWorkoutPlanStore(directory: directory),
+            historyStore: JSONWorkoutHistoryStore(directory: directory),
+            calibrationStore: JSONGestureCalibrationStore(directory: directory),
+            imuRecorder: IMURecorder(directory: directory),
+            liveActivity: card, workoutSession: session, voiceEngine: SilentSpyVoice()
+        )
+        defer {
+            coordinator.stopWorkout(saveHistory: false)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        var ts = ProcessInfo.processInfo.systemUptime + 1
+        func gesture(_ script: MockGestureScript, expecting phase: WorkoutPhase, set: Int) {
+            let frames = HeadphoneMotionEngine.buildMockFrames(for: script, startTs: ts)
+            for frame in frames { coordinator.handleIncomingIMUSample(frame) }
+            ts += Double(frames.count) / 50
+            XCTAssertEqual(coordinator.snapshot.phase, phase)
+            XCTAssertEqual(coordinator.snapshot.currentStep?.setIndex, set)
+            XCTAssertEqual(card.latestState, coordinator.presentation)
+        }
+
+        coordinator.startWorkout(plan: .homeTest)
+        gesture(.doubleNod, expecting: .active, set: 1)
+        gesture(.doubleNod, expecting: .rest, set: 2)
+        let rest = coordinator.version
+        session.onStatus?(.running)
+        XCTAssertEqual(card.updateCalls.count, 3)
+        XCTAssertEqual(card.latestState?.version, rest)
+        gesture(.shake, expecting: .rest, set: 2)
+        gesture(.doubleNod, expecting: .ready, set: 2)
+        XCTAssertFalse(coordinator.snapshot.isExtraRestActive)
+        coordinator.perform(.endRest, expectedVersion: rest)
+        XCTAssertEqual(coordinator.snapshot.phase, .ready)
+        gesture(.shake, expecting: .ready, set: 3)
+        coordinator.handlePause(reason: .manual)
+        gesture(.doubleNod, expecting: .ready, set: 3)
+        gesture(.doubleNod, expecting: .active, set: 3)
+        gesture(.doubleNod, expecting: .ready, set: 1)
+        gesture(.doubleNod, expecting: .active, set: 1)
+        XCTAssertTrue(coordinator.presentation.isCountdown)
+        gesture(.doubleNod, expecting: .rest, set: 2)
+        gesture(.doubleNod, expecting: .ready, set: 2)
+        gesture(.doubleNod, expecting: .active, set: 2)
+        gesture(.doubleNod, expecting: .completed, set: 2)
+        XCTAssertEqual(session.events, [.starting, .paused, .running])
+        XCTAssertEqual(card.startCalls.count, 1)
+        try await Task.sleep(for: .seconds(3.3))
+        XCTAssertEqual(card.endAllCallCount, 1)
+        XCTAssertEqual(session.events.last, .idle)
     }
 
     @MainActor

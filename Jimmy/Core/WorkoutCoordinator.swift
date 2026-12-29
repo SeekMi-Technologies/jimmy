@@ -4,7 +4,9 @@ import Observation
 @MainActor
 @Observable
 public final class WorkoutCoordinator {
-    public static let shared = WorkoutCoordinator()
+    public static let shared = WorkoutCoordinator(
+        workoutSession: ProcessInfo.processInfo.arguments.contains("--uitesting-reset") ? nil : HealthWorkoutSession()
+    )
 
     public let catalog: ExerciseCatalogProviding
     public let planStore: WorkoutPlanStoring
@@ -18,6 +20,8 @@ public final class WorkoutCoordinator {
     public let gestureDetector = HeadGestureDetector()
     public let imuRecorder: IMURecorder
     public let liveActivity: any LiveActivityClient
+    private let workoutSession: (any WorkoutSessionControlling)?
+    public private(set) var workoutSessionStatus: WorkoutSessionStatus = .idle
 
     public private(set) var version = UUID()
     private var inputBoundary: TimeInterval = 0
@@ -58,6 +62,7 @@ public final class WorkoutCoordinator {
         calibrationStore: GestureCalibrationStoring = JSONGestureCalibrationStore(),
         imuRecorder: IMURecorder = IMURecorder(),
         liveActivity: any LiveActivityClient = LiveActivityManager(),
+        workoutSession: (any WorkoutSessionControlling)? = nil,
         voiceEngine: CoachVoiceProviding? = nil
     ) {
         self.catalog = catalog
@@ -66,6 +71,7 @@ public final class WorkoutCoordinator {
         self.calibrationStore = calibrationStore
         self.imuRecorder = imuRecorder
         self.liveActivity = liveActivity
+        self.workoutSession = workoutSession
         self.voiceEngine = voiceEngine ?? SystemCoachVoiceEngine(audioEngine: self.audioEngine)
         self.snapshot = stateMachine.snapshot(now: Date())
         wireCallbacks()
@@ -280,6 +286,7 @@ public final class WorkoutCoordinator {
 
         gestureDetector.reset()
         latestSample = nil
+        workoutSession?.start()
         audioEngine.startKeepAlive()
         motionEngine.start()
         startIMURecordingIfNeeded()
@@ -309,6 +316,7 @@ public final class WorkoutCoordinator {
         tickTask?.cancel()
         tickTask = nil
         liveActivity.endAll()
+        workoutSession?.end()
         let files = stopIMURecording()
         motionEngine.stop()
         audioEngine.stopKeepAlive()
@@ -444,6 +452,15 @@ public final class WorkoutCoordinator {
 
     private func wireCallbacks() {
         liveActivity.onLog = { [weak self] message in self?.appendLog(message) }
+        workoutSession?.onStatus = { [weak self] status in
+            guard let self else { return }
+            workoutSessionStatus = status
+            appendLog("HealthKit workout \(status)")
+            // The first gesture can precede HealthKit's asynchronous running callback.
+            if status == .running, snapshot.phase.primaryAction != nil {
+                liveActivity.reconcile(with: presentation)
+            }
+        }
         audioEngine.onLog = { [weak self] msg in
             self?.appendLog(msg)
         }
@@ -509,13 +526,13 @@ public final class WorkoutCoordinator {
         }
         let phase = snapshot.phase
         guard let gesture = gestureDetector.process(
-            sample: sample, allowNod: phase.nodAction != nil, allowShake: phase == .ready
+            sample: sample, allowNod: phase.primaryAction != nil, allowShake: phase == .ready
         ) else { return }
 
         let action: WorkoutAction
         switch gesture {
         case .nod:
-            guard let nodAction = phase.nodAction else { return }
+            guard let nodAction = phase.primaryAction else { return }
             action = nodAction
         case .shake:
             action = .skipSet
@@ -526,6 +543,7 @@ public final class WorkoutCoordinator {
     public func reconcileOnForeground() {
         advanceTime(now: Date())
         if snapshot.phase.primaryAction != nil {
+            workoutSession?.reconcile()
             liveActivity.reconcile(with: presentation)
         }
     }
@@ -576,6 +594,8 @@ public final class WorkoutCoordinator {
             switch event {
             case .setCompleted: completedSetsCount += 1
             case .completionUndone: completedSetsCount = max(0, completedSetsCount - 1)
+            case .paused: workoutSession?.setPaused(true)
+            case .resumed: workoutSession?.setPaused(false)
             case .workoutCompleted: scheduleCompletionTeardown()
             default: break
             }
@@ -636,8 +656,11 @@ public final class WorkoutCoordinator {
         completionTeardownTask = Task { @MainActor [weak self] in
             do { try await Task.sleep(for: .seconds(3)) } catch { return }
             guard let self, self.snapshot.phase == .completed else { return }
+            // Keep workout runtime through the final background ActivityKit request.
+            await self.liveActivity.endAll()?.value
+            guard !Task.isCancelled else { return }
             self.audioEngine.stopKeepAlive()
-            self.liveActivity.endAll()
+            self.workoutSession?.end()
             self.completionTeardownTask = nil
         }
     }
@@ -695,8 +718,8 @@ public final class WorkoutCoordinator {
         formatter.dateFormat = "HH:mm:ss.SSS"
         let line = "[\(formatter.string(from: Date()))] \(message)"
         eventLogs.insert(line, at: 0)
-        if eventLogs.count > 120 {
-            eventLogs.removeLast(eventLogs.count - 120)
+        if eventLogs.count > 600 {
+            eventLogs.removeLast(eventLogs.count - 600)
         }
     }
 }
