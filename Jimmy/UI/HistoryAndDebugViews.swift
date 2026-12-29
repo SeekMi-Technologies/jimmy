@@ -19,7 +19,8 @@ struct WorkoutHistoryView: View {
                             HistoryRowView(
                                 session: session,
                                 csvURL: coordinator.resolveIMUFileURL(fileName: session.csvFileName),
-                                jsonlURL: coordinator.resolveIMUFileURL(fileName: session.jsonlFileName)
+                                jsonlURL: coordinator.resolveIMUFileURL(fileName: session.jsonlFileName),
+                                retryHealthSave: { coordinator.saveToHealth(session.id) }
                             )
                         }
                         .onDelete { offsets in
@@ -48,6 +49,8 @@ private struct HistoryRowView: View {
     let session: WorkoutSessionSummary
     let csvURL: URL?
     let jsonlURL: URL?
+    let retryHealthSave: () -> Void
+    @State private var showTimeline = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -55,7 +58,7 @@ private struct HistoryRowView: View {
                 Text(session.planName)
                     .font(.headline)
                 Spacer()
-                Text(session.startedAt, style: .date)
+                Text(session.startedAt.formatted(date: .abbreviated, time: .shortened))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -69,6 +72,33 @@ private struct HistoryRowView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
+            }
+
+            if let timeline = session.timeline {
+                Button {
+                    showTimeline = true
+                } label: {
+                    Label("Timeline", systemImage: "list.bullet.rectangle")
+                        .font(.subheadline.weight(.medium))
+                }
+                .buttonStyle(.borderless)
+                .sheet(isPresented: $showTimeline) {
+                    WorkoutTimelineView(name: session.planName, timeline: timeline)
+                }
+            }
+
+            if let status = session.healthStatus {
+                HStack {
+                    switch status {
+                    case .pending: Text("Saving to Apple Health…")
+                    case .saved: Label("Saved to Apple Health", systemImage: "checkmark.circle")
+                    case .failed, .unavailable:
+                        Text(status == .failed ? "Apple Health save failed" : "Allow Workouts in Health to save")
+                        Button("Retry", action: retryHealthSave).buttonStyle(.bordered)
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
 
             if csvURL != nil || jsonlURL != nil {

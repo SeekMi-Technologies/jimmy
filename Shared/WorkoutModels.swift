@@ -263,6 +263,45 @@ public struct WorkoutStep: Identifiable, Codable, Sendable, Equatable {
     }
 }
 
+/// Offsets preserve fractional seconds even when history dates use ISO 8601
+/// without fractions. CSV and JSONL timestamps use the Core Motion uptime clock.
+public struct WorkoutTimeline: Codable, Equatable, Sendable {
+    public enum Kind: String, Codable, Sendable {
+        case work, rest, extraRest, ready, paused
+    }
+
+    public enum Outcome: String, Codable, Sendable {
+        case completed, skipped, stopped
+    }
+
+    public struct Entry: Codable, Equatable, Sendable {
+        public let kind: Kind
+        public let step: WorkoutStep
+        public let startOffset: TimeInterval
+        public let endOffset: TimeInterval
+        public var outcome: Outcome?
+
+        public var duration: TimeInterval { endOffset - startOffset }
+    }
+
+    public let startEpoch: TimeInterval
+    public let imuStartTimestamp: TimeInterval
+    public internal(set) var entries: [Entry] = []
+
+    public var startedAt: Date { Date(timeIntervalSince1970: startEpoch) }
+    public var duration: TimeInterval { entries.last?.endOffset ?? 0 }
+    public var endedAt: Date { startedAt.addingTimeInterval(duration) }
+
+    init(start: Date, uptime: TimeInterval) {
+        startEpoch = start.timeIntervalSince1970
+        imuStartTimestamp = uptime
+    }
+}
+
+public enum HealthSaveStatus: String, Codable, Sendable {
+    case pending, saved, failed, unavailable
+}
+
 public struct WorkoutSessionSummary: Identifiable, Codable, Sendable, Equatable {
     public let id: UUID
     public let planName: String
@@ -275,6 +314,8 @@ public struct WorkoutSessionSummary: Identifiable, Codable, Sendable, Equatable 
     public let droppedSampleCount: Int
     public let csvFileName: String?
     public let jsonlFileName: String?
+    public let timeline: WorkoutTimeline?
+    public var healthStatus: HealthSaveStatus?
 
     public init(
         id: UUID = UUID(),
@@ -287,7 +328,9 @@ public struct WorkoutSessionSummary: Identifiable, Codable, Sendable, Equatable 
         imuSampleCount: Int,
         droppedSampleCount: Int = 0,
         csvFileName: String? = nil,
-        jsonlFileName: String? = nil
+        jsonlFileName: String? = nil,
+        timeline: WorkoutTimeline? = nil,
+        healthStatus: HealthSaveStatus? = nil
     ) {
         self.id = id
         self.planName = planName
@@ -300,10 +343,13 @@ public struct WorkoutSessionSummary: Identifiable, Codable, Sendable, Equatable 
         self.droppedSampleCount = droppedSampleCount
         self.csvFileName = csvFileName
         self.jsonlFileName = jsonlFileName
+        self.timeline = timeline
+        self.healthStatus = healthStatus
     }
 
     public var durationSeconds: Int {
-        max(0, Int(endedAt.timeIntervalSince(startedAt)))
+        if let timeline { return Int(timeline.duration) }
+        return max(0, Int(endedAt.timeIntervalSince(startedAt)))
     }
 }
 

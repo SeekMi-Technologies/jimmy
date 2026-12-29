@@ -1,5 +1,6 @@
 import ActivityKit
 import Foundation
+import HealthKit
 import UIKit
 import XCTest
 @testable import Jimmy
@@ -46,6 +47,15 @@ private final class SpyWorkoutSession: WorkoutSessionControlling {
     func setPaused(_ paused: Bool) { events.append(paused ? .paused : .running) }
     func reconcile() {}
     func end() { events.append(.idle) }
+    var saved: [UUID: WorkoutTimeline] = [:]
+    var saveCalls = 0
+    var failSave = false
+    func save(id: UUID, timeline: WorkoutTimeline) async throws -> HealthSaveStatus {
+        saveCalls += 1
+        if failSave { throw CocoaError(.fileWriteUnknown) }
+        saved[id] = timeline
+        return .saved
+    }
 }
 
 /// Exhaustive BFS Model Checker + Live-Activity Lock-Step Verifier for WorkoutStateMachine and WorkoutCoordinator.
@@ -517,6 +527,114 @@ final class WorkoutStateMachineFormalVerifierTests: XCTestCase {
         try await Task.sleep(for: .seconds(3.3))
         XCTAssertEqual(card.endAllCallCount, 1)
         XCTAssertEqual(session.events.last, .idle)
+        let summary = try XCTUnwrap(coordinator.history.first)
+        XCTAssertEqual(summary.healthStatus, .saved)
+        XCTAssertEqual(session.saveCalls, 1)
+        XCTAssertEqual(session.saved[summary.id], summary.timeline)
+        XCTAssertEqual(summary.timeline?.entries.filter { $0.outcome == .completed }.count, 4)
+        XCTAssertEqual(summary.timeline?.entries.filter { $0.outcome == .skipped }.count, 1)
+    }
+
+    @MainActor
+    func testTwoWorkoutsSaveIndependentlyAndOnlyAfterStartingASet() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let session = SpyWorkoutSession()
+        let store = JSONWorkoutHistoryStore(directory: directory)
+        let coordinator = WorkoutCoordinator(
+            planStore: JSONWorkoutPlanStore(directory: directory), historyStore: store,
+            calibrationStore: JSONGestureCalibrationStore(directory: directory),
+            imuRecorder: IMURecorder(directory: directory),
+            liveActivity: SpyLiveActivityClient(), workoutSession: session, voiceEngine: SilentSpyVoice()
+        )
+        defer {
+            coordinator.stopWorkout(saveHistory: false)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        coordinator.startWorkout(plan: .homeTest)
+        coordinator.stopWorkout()
+        XCTAssertNil(coordinator.history.first?.timeline)
+        XCTAssertNil(coordinator.history.first?.healthStatus)
+
+        let start = Date(timeIntervalSince1970: 1_800_000_000.125)
+        let timed = try XCTUnwrap(WorkoutPlan.homeTest.blocks.last)
+        coordinator.startWorkout(name: "Morning", blocks: [timed])
+        coordinator.perform(.start, expectedVersion: coordinator.version, now: start)
+        // A delayed wake crosses both deadlines. A stale Done must not start set 2.
+        let next = start.addingTimeInterval(32.5)
+        coordinator.perform(.complete, expectedVersion: coordinator.version, now: next)
+        coordinator.perform(.start, expectedVersion: coordinator.version, now: next)
+        coordinator.perform(.complete, expectedVersion: coordinator.version, now: next.addingTimeInterval(7))
+        coordinator.stopWorkout()
+        coordinator.stopWorkout()
+
+        coordinator.startWorkout(name: "Evening", blocks: [timed])
+        let later = start.addingTimeInterval(3600)
+        coordinator.perform(.start, expectedVersion: coordinator.version, now: later)
+        coordinator.perform(.complete, expectedVersion: coordinator.version, now: later.addingTimeInterval(4))
+        coordinator.perform(.undo, expectedVersion: coordinator.version, now: later.addingTimeInterval(6))
+        coordinator.perform(.complete, expectedVersion: coordinator.version, now: later.addingTimeInterval(8))
+        coordinator.perform(.skipSet, expectedVersion: coordinator.version, now: later.addingTimeInterval(11))
+        coordinator.reconcileOnForeground()
+        try await Task.sleep(for: .milliseconds(100))
+
+        let history = try store.loadSessions()
+        XCTAssertEqual(history.count, 3)
+        XCTAssertEqual(session.saveCalls, 2)
+        XCTAssertEqual(session.saved.count, 2)
+        let morning = try XCTUnwrap(history.first { $0.planName == "Morning" })
+        let timeline = try XCTUnwrap(morning.timeline)
+        XCTAssertEqual(timeline.startedAt, start)
+        XCTAssertEqual(timeline.entries.map(\.kind), [.work, .rest, .extraRest, .work])
+        XCTAssertEqual(timeline.entries.map(\.duration), [15, 10, 7.5, 7])
+        XCTAssertEqual(timeline.entries.map(\.step.setIndex), [1, 2, 2, 2])
+        XCTAssertEqual(session.saved[morning.id], timeline)
+        XCTAssertEqual(morning.healthStatus, .saved)
+        let events = HealthWorkoutSession.events(for: timeline)
+        XCTAssertEqual(events.map(\.type), Array(repeating: .segment, count: 4))
+        XCTAssertEqual(events.map(\.dateInterval.duration), [15, 10, 7.5, 7])
+        XCTAssertEqual(events.last?.dateInterval.end, timeline.endedAt)
+        let evening = try XCTUnwrap(history.first { $0.planName == "Evening" })
+        XCTAssertEqual(evening.completedSets, 1)
+        XCTAssertEqual(evening.timeline?.entries.filter { $0.outcome == .completed }.count, 1)
+        XCTAssertEqual(evening.timeline?.entries.map(\.duration), [4, 2, 2, 3])
+        XCTAssertEqual(evening.healthStatus, .saved)
+    }
+
+    @MainActor
+    func testManualEndKeepsTimelineWhenHealthFailsAndRetriesOneWrite() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let session = SpyWorkoutSession()
+        session.failSave = true
+        let store = JSONWorkoutHistoryStore(directory: directory)
+        let coordinator = WorkoutCoordinator(
+            planStore: JSONWorkoutPlanStore(directory: directory), historyStore: store,
+            calibrationStore: JSONGestureCalibrationStore(directory: directory),
+            imuRecorder: IMURecorder(directory: directory),
+            liveActivity: SpyLiveActivityClient(), workoutSession: session, voiceEngine: SilentSpyVoice()
+        )
+        defer { try? FileManager.default.removeItem(at: directory) }
+        coordinator.startWorkout(plan: .homeTest)
+        let uptime = ProcessInfo.processInfo.systemUptime
+        coordinator.perform(.start, expectedVersion: coordinator.version)
+        coordinator.handlePause(reason: .manual)
+        coordinator.perform(.resume, expectedVersion: coordinator.version)
+        coordinator.stopWorkout()
+        try await Task.sleep(for: .milliseconds(100))
+        let local = try XCTUnwrap(store.loadSessions().first)
+        XCTAssertEqual(local.healthStatus, .failed)
+        let timeline = try XCTUnwrap(local.timeline)
+        XCTAssertGreaterThanOrEqual(timeline.imuStartTimestamp, uptime)
+        XCTAssertEqual(timeline.entries.map(\.kind), [.work, .paused, .work])
+        XCTAssertEqual(HealthWorkoutSession.events(for: timeline).map(\.type), [.segment, .pause, .resume, .segment])
+        XCTAssertEqual(timeline.entries.last?.outcome, .stopped)
+        session.failSave = false
+        coordinator.saveToHealth(local.id)
+        coordinator.saveToHealth(local.id)
+        try await Task.sleep(for: .milliseconds(100))
+        coordinator.saveToHealth(local.id)
+        XCTAssertEqual(session.saveCalls, 2)
+        XCTAssertEqual(try store.loadSessions().first?.healthStatus, .saved)
+        XCTAssertEqual(session.saved[local.id], timeline)
     }
 
     @MainActor

@@ -51,6 +51,8 @@ public final class WorkoutCoordinator {
     private var lastResumePromptAt: Date = .distantPast
 
     private var currentSessionStartedAt: Date?
+    private var timeline: WorkoutTimeline?
+    private var healthWrites: Set<UUID> = []
     private var currentSessionExerciseNames: [String] = []
     private var completedSetsCount: Int = 0
     private var hasPersistedCurrentSession: Bool = false
@@ -273,13 +275,15 @@ public final class WorkoutCoordinator {
         guard !blocks.isEmpty else { return }
         completionTeardownTask?.cancel()
         completionTeardownTask = nil
-        let previousFiles = isRecordingIMU ? stopIMURecording() : nil
-        if stateMachine.phase == .completed {
-            persistCurrentSessionIfNeeded(files: previousFiles)
+        if currentSessionStartedAt != nil && !hasPersistedCurrentSession {
+            stopWorkout()
+        } else if isRecordingIMU {
+            _ = stopIMURecording()
         }
 
         activePlanName = name
         currentSessionStartedAt = Date()
+        timeline = nil
         currentSessionExerciseNames = blocks.map(\.exerciseName)
         completedSetsCount = 0
         hasPersistedCurrentSession = false
@@ -297,10 +301,13 @@ public final class WorkoutCoordinator {
     }
 
     public func stopWorkout(saveHistory: Bool = true) {
+        let now = Date()
+        if saveHistory { advanceTime(now: now) }
         completionTeardownTask?.cancel()
         completionTeardownTask = nil
         let files = tearDownBackgroundCapture()
         if saveHistory {
+            timeline?.close(snapshot, at: now, outcome: .stopped)
             persistCurrentSessionIfNeeded(files: files)
         }
         _ = stateMachine.startWorkout(blocks: [], now: Date())
@@ -546,6 +553,9 @@ public final class WorkoutCoordinator {
             workoutSession?.reconcile()
             liveActivity.reconcile(with: presentation)
         }
+        for session in history where session.healthStatus == .pending {
+            saveToHealth(session.id)
+        }
     }
 
     private func advanceTime(now: Date) {
@@ -579,6 +589,7 @@ public final class WorkoutCoordinator {
     }
 
     private func publish(_ events: [StateMachineEvent], now: Date, startSource: WorkoutStartSource? = nil) {
+        let previous = snapshot
         snapshot = stateMachine.snapshot(now: now)
         version = UUID()
         inputBoundary = ProcessInfo.processInfo.systemUptime
@@ -589,6 +600,11 @@ public final class WorkoutCoordinator {
             liveActivity.update(with: presentation)
         }
         scheduleWake()
+        if timeline == nil, case .setStarted = events.first {
+            timeline = WorkoutTimeline(start: now, uptime: inputBoundary)
+        } else {
+            timeline?.transition(from: previous, to: snapshot, events: events, now: now)
+        }
         appendLog("\(version.uuidString.prefix(8)) \(snapshot.phase.rawValue) \(snapshot.currentStep?.setBadge ?? "-")")
         for event in events {
             switch event {
@@ -669,23 +685,53 @@ public final class WorkoutCoordinator {
         guard !hasPersistedCurrentSession, let startedAt = currentSessionStartedAt else { return }
         hasPersistedCurrentSession = true
 
+        let shouldSaveToHealth = workoutSession != nil && timeline?.hasWork == true
         let summary = WorkoutSessionSummary(
             planName: activePlanName.isEmpty ? "Workout" : activePlanName,
-            startedAt: startedAt,
-            endedAt: Date(),
+            startedAt: timeline?.startedAt ?? startedAt,
+            endedAt: timeline?.endedAt ?? Date(),
             completedSets: completedSetsCount,
             totalSets: stateMachine.steps.count,
             exercises: currentSessionExerciseNames,
             imuSampleCount: files?.sampleCount ?? recordedSampleCount,
             droppedSampleCount: files?.droppedSampleCount ?? 0,
             csvFileName: files?.csvURL.lastPathComponent,
-            jsonlFileName: files?.jsonlURL.lastPathComponent
+            jsonlFileName: files?.jsonlURL.lastPathComponent,
+            timeline: timeline,
+            healthStatus: shouldSaveToHealth ? .pending : nil
         )
         do {
             try historyStore.append(summary)
-            history = try historyStore.loadSessions()
         } catch {
             appendLog("Failed to save workout history: \(error.localizedDescription)")
+        }
+        history.insert(summary, at: 0)
+        if shouldSaveToHealth { saveToHealth(summary.id) }
+    }
+
+    func saveToHealth(_ id: UUID) {
+        guard let workoutSession, let row = history.firstIndex(where: { $0.id == id }),
+              let timeline = history[row].timeline, let current = history[row].healthStatus,
+              current != .saved, healthWrites.insert(id).inserted else { return }
+        history[row].healthStatus = .pending
+        Task {
+            defer { healthWrites.remove(id) }
+            let status: HealthSaveStatus
+            do {
+                status = try await workoutSession.save(id: id, timeline: timeline)
+                appendLog("HealthKit save \(id.uuidString.prefix(8)) \(status)")
+            } catch {
+                status = .failed
+                appendLog("HealthKit save failed: \(error.localizedDescription)")
+            }
+            // A second workout may have started or this row may have been deleted.
+            guard let index = history.firstIndex(where: { $0.id == id }) else { return }
+            history[index].healthStatus = status
+            do {
+                try historyStore.append(history[index])
+            } catch {
+                appendLog("Failed to save Health status: \(error.localizedDescription)")
+            }
         }
     }
 

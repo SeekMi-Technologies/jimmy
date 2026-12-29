@@ -13,10 +13,11 @@ public protocol WorkoutSessionControlling: AnyObject {
     func setPaused(_ paused: Bool)
     func reconcile()
     func end()
+    func save(id: UUID, timeline: WorkoutTimeline) async throws -> HealthSaveStatus
 }
 
 /// One iPhone session spans READY, all sets, and all inter-set breaks.
-/// HealthKit owns the workout runtime. Jimmy keeps its own local history.
+/// The saved workout starts at the first actual set, after the session starts.
 @MainActor
 final class HealthWorkoutSession: NSObject, WorkoutSessionControlling, HKWorkoutSessionDelegate {
     var onStatus: ((WorkoutSessionStatus) -> Void)?
@@ -71,18 +72,71 @@ final class HealthWorkoutSession: NSObject, WorkoutSessionControlling, HKWorkout
         }
     }
 
-    private func begin() {
+    private func configuration() -> HKWorkoutConfiguration {
         let configuration = HKWorkoutConfiguration()
         configuration.activityType = .crossTraining
         configuration.locationType = .indoor
+        return configuration
+    }
+
+    private func begin() {
         do {
-            let current = try HKWorkoutSession(healthStore: store, configuration: configuration)
+            let current = try HKWorkoutSession(healthStore: store, configuration: configuration())
             session = current
             current.delegate = self
             current.startActivity(with: Date())
         } catch {
             onStatus?(.unavailable(error.localizedDescription))
         }
+    }
+
+    func save(id: UUID, timeline: WorkoutTimeline) async throws -> HealthSaveStatus {
+        guard HKHealthStore.isHealthDataAvailable(),
+              store.authorizationStatus(for: workout) == .sharingAuthorized else {
+            return .unavailable
+        }
+        // A separate builder lets us replay the final, undo-corrected timeline
+        // after a restart without reopening the live session or collecting sensors.
+        let builder = HKWorkoutBuilder(healthStore: store, configuration: configuration(), device: .local())
+        do {
+            try await builder.beginCollection(at: timeline.startedAt)
+            try await builder.addMetadata([
+                HKMetadataKeySyncIdentifier: id.uuidString,
+                HKMetadataKeySyncVersion: 1,
+                HKMetadataKeyIndoorWorkout: true,
+                HKMetadataKeyWorkoutBrandName: "Jimmy"
+            ])
+            try await builder.addWorkoutEvents(Self.events(for: timeline))
+            try await builder.endCollection(at: timeline.endedAt)
+            // When locked, finishWorkout can succeed without returning the sample.
+            _ = try await builder.finishWorkout()
+            return .saved
+        } catch {
+            builder.discardWorkout()
+            throw error
+        }
+    }
+
+    static func events(for timeline: WorkoutTimeline) -> [HKWorkoutEvent] {
+        var events: [HKWorkoutEvent] = []
+        for entry in timeline.entries where entry.duration > 0 {
+            let start = timeline.startedAt.addingTimeInterval(entry.startOffset)
+            let end = timeline.startedAt.addingTimeInterval(entry.endOffset)
+            if entry.kind == .paused {
+                events.append(HKWorkoutEvent(type: .pause, dateInterval: DateInterval(start: start, duration: 0), metadata: nil))
+                events.append(HKWorkoutEvent(type: .resume, dateInterval: DateInterval(start: end, duration: 0), metadata: nil))
+                continue
+            }
+            var metadata: [String: Any] = [
+                "com.seekmi.jimmy.phase": entry.kind.rawValue,
+                "com.seekmi.jimmy.exercise": entry.step.exerciseName,
+                "com.seekmi.jimmy.set": entry.step.setIndex,
+                "com.seekmi.jimmy.stepID": entry.step.id.uuidString
+            ]
+            metadata["com.seekmi.jimmy.outcome"] = entry.outcome?.rawValue
+            events.append(HKWorkoutEvent(type: .segment, dateInterval: DateInterval(start: start, end: end), metadata: metadata))
+        }
+        return events
     }
 
     func setPaused(_ paused: Bool) {
