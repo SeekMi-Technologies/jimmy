@@ -603,7 +603,7 @@ public final class WorkoutCoordinator {
         if timeline == nil, case .setStarted = events.first {
             timeline = WorkoutTimeline(start: now, uptime: inputBoundary)
         } else {
-            timeline?.transition(from: previous, to: snapshot, events: events, now: now)
+            timeline?.transition(from: previous, to: snapshot, events: events, steps: stateMachine.steps, now: now)
         }
         appendLog("\(version.uuidString.prefix(8)) \(snapshot.phase.rawValue) \(snapshot.currentStep?.setBadge ?? "-")")
         for event in events {

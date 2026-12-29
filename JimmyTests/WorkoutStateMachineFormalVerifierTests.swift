@@ -600,6 +600,24 @@ final class WorkoutStateMachineFormalVerifierTests: XCTestCase {
         XCTAssertEqual(evening.healthStatus, .saved)
     }
 
+    func testSkipExerciseRecordsEveryRemainingSetWithoutAddingTime() throws {
+        let machine = WorkoutStateMachine()
+        let start = Date()
+        machine.startWorkout(blocks: WorkoutPlan.homeTest.blocks, now: start)
+        machine.triggerStart(now: start)
+        var timeline = WorkoutTimeline(start: start, uptime: 100)
+        for seconds in [5.0, 8.0] {
+            let now = start.addingTimeInterval(seconds)
+            let previous = machine.snapshot(now: now)
+            let events = machine.skipCurrentExercise(now: now)
+            timeline.transition(from: previous, to: machine.snapshot(now: now), events: events, steps: machine.steps, now: now)
+        }
+        XCTAssertEqual(machine.phase, .completed)
+        XCTAssertEqual(timeline.entries.map(\.step.id), machine.steps.map(\.id))
+        XCTAssertTrue(timeline.entries.allSatisfy { $0.outcome == .skipped })
+        XCTAssertEqual(timeline.entries.map(\.duration), [5, 0, 0, 3, 0])
+    }
+
     @MainActor
     func testManualEndKeepsTimelineWhenHealthFailsAndRetriesOneWrite() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

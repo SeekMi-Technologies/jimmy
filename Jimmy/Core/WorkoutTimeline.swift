@@ -7,7 +7,7 @@ extension WorkoutTimeline {
 
     mutating func transition(
         from previous: WorkoutStateSnapshot, to next: WorkoutStateSnapshot,
-        events: [StateMachineEvent], now: Date
+        events: [StateMachineEvent], steps: [WorkoutStep], now: Date
     ) {
         guard let step = previous.currentStep, let event = events.first else { return }
         switch event {
@@ -29,6 +29,11 @@ extension WorkoutTimeline {
             break // Extending a running break keeps one continuous interval.
         case .exerciseSkipped:
             close(previous, at: now, outcome: .skipped)
+            // Skip Exercise can pass several unstarted sets in the same instant.
+            let stopIndex = next.phase == .completed ? steps.count : next.stepIndex
+            for skipped in steps[(previous.stepIndex + 1)..<stopIndex] {
+                append(.ready, step: skipped, until: now, outcome: .skipped)
+            }
         default:
             close(previous, at: now)
         }
