@@ -85,6 +85,14 @@ final class HeadGestureDetectorTests: XCTestCase {
         guard case .doubleTap = events.first else { return XCTFail("Tap lost to shake") }
     }
 
+    func testMissingFrameCannotReleaseContinuousShake() {
+        let detector = HeadGestureDetector()
+        let frames = (0..<70).filter { $0 != 19 }.map { frame in
+            makeSample(ts: Double(frame) / 50, rz: 3 * sin(Double(frame) * .pi / 10))
+        }
+        XCTAssertEqual(feedFrames(frames, into: detector, allowTap: true, allowShake: true), [.shake])
+    }
+
     func testContinuousShakeSkipsOnceUntilYawSettles() {
         let detector = HeadGestureDetector()
         var skips = 0

@@ -174,7 +174,9 @@ public final class HeadGestureDetector {
     public func process(sample: IMUSample, allowTap: Bool, allowShake: Bool) -> HeadGestureEvent? {
         if let previous, previous.sensorLocation != sample.sensorLocation ||
             !(0.001...0.030).contains(sample.ts - previous.ts) {
-            reset()
+            // A gap invalidates a partial gesture, but cannot prove a shake ended.
+            clearPendingGesture()
+            self.previous = nil
         }
         let prior = previous
         previous = sample
