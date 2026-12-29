@@ -1,6 +1,6 @@
 # Jimmy
 
-We started Jimmy because reaching for a phone after every set to log reps or start a rest timer kept breaking our flow. We want a **hands-free, phone-free workout** where you put on your AirPods, start a plan, and train at your own pace with the music playing.
+I started Jimmy because reaching for a phone after every set to log reps or start a rest timer kept breaking our flow. We want a **hands-free, phone-free workout** where you put on your AirPods, start a plan, and train at your own pace with the music playing.
 
 Our goal is to keep you in that flow state until the last rep. Jimmy should give you a brief cue when you need one and leave you with a complete workout log in Apple Health.
 
