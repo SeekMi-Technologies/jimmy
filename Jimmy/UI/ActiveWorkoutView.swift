@@ -132,6 +132,24 @@ struct ActiveWorkoutView: View {
     }
 }
 
+extension SetLog {
+    static func parseWeight(_ text: String) -> Double? {
+        if text.isEmpty { return 0 }
+        var normalized = ""
+        for character in text {
+            if character == "." || character == "," || character == "٫" {
+                normalized.append(".")
+            } else if let digit = character.wholeNumberValue, (0...9).contains(digit) {
+                normalized.append(String(digit))
+            } else {
+                return nil
+            }
+        }
+        guard let value = Double(normalized), value.isFinite else { return nil }
+        return value
+    }
+}
+
 struct SetEditor: View {
     let step: WorkoutStep
     let onSave: (SetLog) -> Void
@@ -147,10 +165,7 @@ struct SetEditor: View {
     }
 
     private var load: Double? {
-        if weight.isEmpty { return 0 }
-        guard let value = Double(weight.replacingOccurrences(of: ",", with: ".")),
-              value.isFinite, value >= 0 else { return nil }
-        return value
+        SetLog.parseWeight(weight)
     }
 
     var body: some View {

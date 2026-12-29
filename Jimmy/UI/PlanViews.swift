@@ -234,7 +234,7 @@ private struct BlockConfigSheet: View {
                             .frame(width: 100)
                             .onChange(of: loadText) { _, newValue in
                                 guard hasLoadedInitialLoad else { return }
-                                if let val = Double(newValue.replacingOccurrences(of: ",", with: ".")), val.isFinite, val > 0 {
+                                if let val = SetLog.parseWeight(newValue), val > 0 {
                                     block.loadKg = val
                                 } else {
                                     block.loadKg = nil
@@ -257,7 +257,7 @@ private struct BlockConfigSheet: View {
             }
             .onAppear {
                 if let load = block.loadKg, load > 0 {
-                    loadText = load.formatted(.number.precision(.fractionLength(0...2)))
+                    loadText = load.formatted(.number.grouping(.never))
                 }
                 hasLoadedInitialLoad = true
             }
