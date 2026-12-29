@@ -98,7 +98,11 @@ struct ActiveWorkoutView: View {
             .toolbar {
                 if state.phase.primaryAction != nil {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button("End") { showEndConfirm = true }
+                        Button("End") {
+                            // Freeze a timed set before offering a choice about Health.
+                            coordinator.handlePause(reason: .manual)
+                            showEndConfirm = coordinator.snapshot.phase == .paused
+                        }
                     }
                     if state.phase != .paused {
                         ToolbarItem(placement: .topBarTrailing) {
@@ -116,6 +120,7 @@ struct ActiveWorkoutView: View {
                     coordinator.stopWorkout(syncHealth: false)
                     onDismiss()
                 }
+                Button("Stay Paused", role: .cancel) {}
             }
             .sheet(item: $editing) { step in
                 SetEditor(step: step, log: coordinator.setLogs[step.id]) { log in
