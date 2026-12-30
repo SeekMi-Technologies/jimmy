@@ -41,7 +41,7 @@ private struct RestCard: View {
             VStack(alignment: .leading) {
                 Text("Sets done: \(state.setsDone)").font(.headline)
                 if let end = state.restEnd {
-                    // staleDate is the end of rest, so the system flips this label itself.
+                    // Tests whether iOS redraws at staleDate by itself. The Simulator did not.
                     Text(isStale ? "Rest over" : "Rest").font(.subheadline)
                     countdown(to: end).font(.title.monospacedDigit())
                     Text("Over by \(Text(timerInterval: end...end.addingTimeInterval(3600), countsDown: false))")
