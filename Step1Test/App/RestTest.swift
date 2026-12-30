@@ -55,6 +55,7 @@ final class RestTest {
             lastDone = nil
             self.state = state
             note("started, rest \(restSeconds)s")
+            speaker.activate()
             speaker.speak(TestPlan.cue(at: 0))
         } catch {
             workout.end()
@@ -82,13 +83,14 @@ final class RestTest {
         note("set \(next.setsDone) done from \(source)")
 
         speaker.stop()
+        speaker.activate()
         startRest(until: end, thenSpeak: TestPlan.cue(at: next.setsDone))
         await updateCard(next, end: end)
     }
 
     func end() async {
         restTimer?.cancel()
-        speaker.stop()
+        speaker.deactivate()
         workout.end()
         state = nil
         for card in Card.activities { await card.end(nil, dismissalPolicy: .immediate) }

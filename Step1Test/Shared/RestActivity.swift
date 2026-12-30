@@ -18,7 +18,8 @@ enum DoneRouter {
     static var onDone: ((UUID) async -> Void)?
 }
 
-struct DoneIntent: LiveActivityIntent {
+/// AudioPlaybackIntent lets the tap reactivate the audio session while the app is in the background.
+struct DoneIntent: LiveActivityIntent, AudioPlaybackIntent {
     static let title: LocalizedStringResource = "Done"
     static let isDiscoverable = false
 

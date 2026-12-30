@@ -1,6 +1,8 @@
 import AVFAudio
 
-/// Speaks one cue. The audio session is active only while speaking, which ducks other audio.
+/// Speaks one cue at a time, ducking other audio only while speaking.
+/// On a real iPhone, iOS refused to activate the audio session from the background, so it is
+/// activated at Start and stays active, with nothing playing between cues.
 @MainActor
 final class CueSpeaker: NSObject, AVSpeechSynthesizerDelegate {
     var onNote: ((String) -> Void)?
@@ -13,16 +15,28 @@ final class CueSpeaker: NSObject, AVSpeechSynthesizerDelegate {
         synthesizer.delegate = self
     }
 
+    /// Safe to call again: a call or another app may have deactivated the session.
+    func activate() {
+        setDucking(false)
+        do {
+            try AVAudioSession.sharedInstance().setActive(true)
+        } catch {
+            note("activate audio", error)
+        }
+    }
+
+    func deactivate() {
+        stop()
+        do {
+            try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        } catch {
+            note("deactivate audio", error)
+        }
+    }
+
     func speak(_ text: String) {
         stop()
-        let session = AVAudioSession.sharedInstance()
-        do {
-            try session.setCategory(.playback, mode: .voicePrompt, options: [.mixWithOthers, .duckOthers])
-            try session.setActive(true)
-        } catch {
-            onNote?("audio session FAILED: \(error.localizedDescription)")
-            return
-        }
+        setDucking(true)
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = AVSpeechSynthesisVoice(language: "en-US")
         current = utterance
@@ -40,15 +54,20 @@ final class CueSpeaker: NSObject, AVSpeechSynthesizerDelegate {
         guard current != nil else { return }
         current = nil
         synthesizer.stopSpeaking(at: .immediate)
-        release()
+        setDucking(false)
     }
 
-    private func release() {
+    private func setDucking(_ on: Bool) {
         do {
-            try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            try AVAudioSession.sharedInstance().setCategory(
+                .playback, options: on ? [.mixWithOthers, .duckOthers] : .mixWithOthers)
         } catch {
-            onNote?("audio release FAILED: \(error.localizedDescription)")
+            note(on ? "duck music" : "restore music", error)
         }
+    }
+
+    private func note(_ step: String, _ error: Error) {
+        onNote?("\(step) FAILED: \(error.localizedDescription) (\((error as NSError).code))")
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
@@ -66,7 +85,7 @@ final class CueSpeaker: NSObject, AVSpeechSynthesizerDelegate {
         Task { @MainActor in
             guard let current, ObjectIdentifier(current) == id else { return }
             self.current = nil
-            release()
+            setDucking(false)
             onNote?("speech finished")
         }
     }
