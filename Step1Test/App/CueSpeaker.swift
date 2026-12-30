@@ -1,18 +1,26 @@
 import AVFAudio
 
-/// Speaks one cue at a time, ducking other audio only while speaking.
-/// On a real iPhone, iOS refused to activate the audio session from the background, so it is
-/// activated at Start and stays active, with nothing playing between cues.
+/// Plays spoken cues, ducking other audio only while one plays.
+/// On a real iPhone, live speech started from the Lock Screen never finished, so every cue is
+/// rendered at Start and played back as a recording. iOS also refused to activate the audio session
+/// from the background, so it stays active from Start, with nothing playing between cues.
 @MainActor
-final class CueSpeaker: NSObject, AVSpeechSynthesizerDelegate {
+final class CueSpeaker: NSObject, AVAudioPlayerDelegate {
     var onNote: ((String) -> Void)?
-    private let synthesizer = AVSpeechSynthesizer()
-    private var current: AVSpeechUtterance?
-    private var started = false
+    private var players: [String: AVAudioPlayer] = [:]
+    private var current: AVAudioPlayer?
 
-    override init() {
-        super.init()
-        synthesizer.delegate = self
+    func prepare(_ cues: [String]) async {
+        for cue in Set(cues) where players[cue] == nil {
+            do {
+                let player = try AVAudioPlayer(data: await Self.render(cue))
+                player.delegate = self
+                players[cue] = player
+            } catch {
+                note("prepare \"\(cue)\"", error)
+            }
+        }
+        onNote?("prepared \(players.count) cues")
     }
 
     /// Safe to call again: a call or another app may have deactivated the session.
@@ -34,26 +42,36 @@ final class CueSpeaker: NSObject, AVSpeechSynthesizerDelegate {
         }
     }
 
-    func speak(_ text: String) {
+    func speak(_ cue: String) {
         stop()
+        guard let player = players[cue] else {
+            onNote?("no recording for \"\(cue)\"")
+            return
+        }
         setDucking(true)
-        let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = AVSpeechSynthesisVoice(language: "en-US")
-        current = utterance
-        started = false
-        synthesizer.speak(utterance)
+        player.currentTime = 0
+        guard player.play() else {
+            onNote?("play \"\(cue)\" FAILED")
+            setDucking(false)
+            return
+        }
+        current = player
+        let route = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portName).joined(separator: ", ")
+        onNote?("playing \"\(cue)\" on \(route)")
         Task {
-            try? await Task.sleep(for: .seconds(3))
-            guard current === utterance, !started else { return }
-            onNote?("speech did NOT start")
+            try? await Task.sleep(for: .seconds(player.duration + 2))
+            guard current === player else { return }
+            let played = player.currentTime.formatted(.number.precision(.fractionLength(1)))
+            let total = player.duration.formatted(.number.precision(.fractionLength(1)))
+            onNote?("cue did NOT finish, played \(played) of \(total)s")
             stop()
         }
     }
 
     func stop() {
-        guard current != nil else { return }
-        current = nil
-        synthesizer.stopSpeaking(at: .immediate)
+        guard let current else { return }
+        self.current = nil
+        current.stop()
         setDucking(false)
     }
 
@@ -70,23 +88,45 @@ final class CueSpeaker: NSObject, AVSpeechSynthesizerDelegate {
         onNote?("\(step) FAILED: \(error.localizedDescription) (\((error as NSError).code))")
     }
 
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
-        let id = ObjectIdentifier(utterance)
-        Task { @MainActor in
-            guard let current, ObjectIdentifier(current) == id else { return }
-            started = true
-            let route = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portName).joined(separator: ", ")
-            onNote?("speaking \"\(current.speechString)\" on \(route)")
-        }
-    }
-
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        let id = ObjectIdentifier(utterance)
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        let id = ObjectIdentifier(player)
         Task { @MainActor in
             guard let current, ObjectIdentifier(current) == id else { return }
             self.current = nil
             setDucking(false)
-            onNote?("speech finished")
+            onNote?(flag ? "cue finished" : "cue finished with an error")
         }
+    }
+
+    // The synthesizer calls back off the main thread, so this must not be main-actor isolated.
+    private nonisolated static func render(_ text: String) async throws -> Data {
+        let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).caf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let synthesizer = AVSpeechSynthesizer()
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.voice = AVSpeechSynthesisVoice(language: "en-US")
+        let buffers = AsyncThrowingStream<Void, Error> { continuation in
+            var file: AVAudioFile?
+            synthesizer.write(utterance) { buffer in
+                guard let buffer = buffer as? AVAudioPCMBuffer, buffer.frameLength > 0 else {
+                    file = nil
+                    continuation.finish()
+                    return
+                }
+                do {
+                    if file == nil {
+                        file = try AVAudioFile(
+                            forWriting: url, settings: buffer.format.settings,
+                            commonFormat: buffer.format.commonFormat, interleaved: buffer.format.isInterleaved)
+                    }
+                    try file?.write(from: buffer)
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+        }
+        for try await _ in buffers {}
+        withExtendedLifetime(synthesizer) {}
+        return try Data(contentsOf: url)
     }
 }

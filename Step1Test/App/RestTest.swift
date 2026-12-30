@@ -54,8 +54,10 @@ final class RestTest {
                 attributes: RestActivityAttributes(), content: .init(state: state, staleDate: nil))
             lastDone = nil
             self.state = state
-            note("started, rest \(restSeconds)s")
+            let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+            note("started build \(build), rest \(restSeconds)s")
             speaker.activate()
+            await speaker.prepare(TestPlan.cues)
             speaker.speak(TestPlan.cue(at: 0))
         } catch {
             workout.end()

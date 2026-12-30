@@ -5,6 +5,8 @@ enum TestPlan {
         ("Push-Up", 1, nil), ("Push-Up", 2, nil),
     ]
 
+    static var cues: [String] { sets.indices.map(cue(at:)) }
+
     static func cue(at index: Int) -> String {
         let next = sets[index % sets.count]
         let weight = next.kilos.map { ", \($0) kilos" } ?? ""
