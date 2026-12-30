@@ -28,6 +28,7 @@ targets:
         NSHealthShareUsageDescription: Jimmy Test does not read your Health data.
         NSHealthUpdateUsageDescription: Jimmy Test runs a workout session so it can speak while locked. It saves nothing.
         NSSupportsLiveActivities: true
+        ITSAppUsesNonExemptEncryption: false
         UIBackgroundModes: [audio]
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
@@ -37,7 +38,9 @@ targets:
         com.apple.developer.healthkit: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.seekmi.jimmystep1
+        PRODUCT_BUNDLE_IDENTIFIER: com.stevinhq.jimmy
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     dependencies:
       - target: JimmyStep1LiveActivity
         embed: true
@@ -56,7 +59,8 @@ targets:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.seekmi.jimmystep1.liveactivity
+        PRODUCT_BUNDLE_IDENTIFIER: com.stevinhq.jimmy.liveactivity
+        TARGETED_DEVICE_FAMILY: "1"
         SKIP_INSTALL: YES
 
 schemes:

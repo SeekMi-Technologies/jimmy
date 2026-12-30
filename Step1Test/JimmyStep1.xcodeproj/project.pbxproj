@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		3C4F02C703212EB8E75FB298 /* RestActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CF7EC0A29349B731F6489B3 /* RestActivityWidget.swift */; };
+		52D1B9978666CD7E131BC90D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = C6034D4A43D735F12D56DCD4 /* Assets.xcassets */; };
 		53494F11D48ACC1AB7C3795F /* RestActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE113971F634908EA4E0FD33 /* RestActivity.swift */; };
 		5C831D1419DCF23E13D668CE /* WorkoutKeepAlive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FED8D881ABFCB8A8CF2E3F1 /* WorkoutKeepAlive.swift */; };
 		5EB907772C7AD9569AF23573 /* RestTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 085890ACE5B2AE642B7D749C /* RestTest.swift */; };
@@ -54,6 +55,7 @@
 		9D5BDC5496B6B06E820B24C0 /* JimmyStep1App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JimmyStep1App.swift; sourceTree = "<group>"; };
 		AC529F73DEFFB23A3146E75F /* JimmyStep1.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = JimmyStep1.entitlements; sourceTree = "<group>"; };
 		AE113971F634908EA4E0FD33 /* RestActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RestActivity.swift; sourceTree = "<group>"; };
+		C6034D4A43D735F12D56DCD4 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		D90947E10A72FD67B5CFA55C /* JimmyStep1LiveActivity.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = JimmyStep1LiveActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -69,6 +71,7 @@
 		5ACC3314BA1BF4C088D8A229 /* App */ = {
 			isa = PBXGroup;
 			children = (
+				C6034D4A43D735F12D56DCD4 /* Assets.xcassets */,
 				633B2ED7587B546843D37CAC /* CueSpeaker.swift */,
 				62F307DE8BF4122CF0CAC520 /* Info.plist */,
 				AC529F73DEFFB23A3146E75F /* JimmyStep1.entitlements */,
@@ -116,6 +119,7 @@
 			buildConfigurationList = 07F2E229A5C688FF01118F3E /* Build configuration list for PBXNativeTarget "JimmyStep1" */;
 			buildPhases = (
 				4E0D52E912DE5222D6310045 /* Sources */,
+				92315069CEDB1C5CABA06ABA /* Resources */,
 				F8167795BAC57FAFCF0813D6 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
@@ -183,6 +187,17 @@
 			);
 		};
 /* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		92315069CEDB1C5CABA06ABA /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				52D1B9978666CD7E131BC90D /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		46FE69C7FBDAF2C4C425FA0D /* Sources */ = {
@@ -298,9 +313,9 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.seekmi.jimmystep1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.stevinhq.jimmy;
 				SDKROOT = iphoneos;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Release;
 		};
@@ -313,10 +328,10 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.seekmi.jimmystep1.liveactivity;
+				PRODUCT_BUNDLE_IDENTIFIER = com.stevinhq.jimmy.liveactivity;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Debug;
 		};
@@ -331,9 +346,9 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.seekmi.jimmystep1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.stevinhq.jimmy;
 				SDKROOT = iphoneos;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Debug;
 		};
@@ -346,10 +361,10 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.seekmi.jimmystep1.liveactivity;
+				PRODUCT_BUNDLE_IDENTIFIER = com.stevinhq.jimmy.liveactivity;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Release;
 		};
