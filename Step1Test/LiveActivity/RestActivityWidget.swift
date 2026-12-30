@@ -40,6 +40,7 @@ private struct RestCard: View {
         HStack {
             VStack(alignment: .leading) {
                 Text("Sets done: \(state.setsDone)").font(.headline)
+                Text("Next: \(state.nextSet)").font(.subheadline)
                 if let end = state.restEnd {
                     // Tests whether iOS redraws at staleDate by itself. The Simulator did not.
                     Text(isStale ? "Rest over" : "Rest").font(.subheadline)
@@ -49,10 +50,7 @@ private struct RestCard: View {
                 }
             }
             Spacer()
-            switch state.sound {
-            case .notification: Button("Done", intent: DoneIntent(setID: state.nextSetID))
-            case .appAudio: Button("Done", intent: DoneWithAudioIntent(setID: state.nextSetID))
-            }
+            Button("Done", intent: DoneIntent(setID: state.nextSetID))
         }
         .buttonStyle(.borderedProminent)
     }

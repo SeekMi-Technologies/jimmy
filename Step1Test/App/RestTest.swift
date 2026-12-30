@@ -3,10 +3,9 @@
 import Foundation
 import Observation
 import UIKit
-import UserNotifications
 
 @MainActor @Observable
-final class RestTest: NSObject, UNUserNotificationCenterDelegate {
+final class RestTest {
     typealias Card = Activity<RestActivityAttributes>
     typealias State = RestActivityAttributes.ContentState
 
@@ -20,46 +19,45 @@ final class RestTest: NSObject, UNUserNotificationCenterDelegate {
     private(set) var state: State? { didSet { save() } }
     private(set) var log: [String] = [] { didSet { save() } }
     var restSeconds = 30 { didSet { save() } }
-    var sound = SoundOption.notification
 
     @ObservationIgnored private var lastDone: Date?
-    @ObservationIgnored private let tone = RestTonePlayer()
-    private static let notificationID = "rest-over"
+    @ObservationIgnored private var restTimer: Task<Void, Never>?
+    @ObservationIgnored private let workout = WorkoutKeepAlive()
+    @ObservationIgnored private let speaker = CueSpeaker()
     private static let saveKey = "rest-test"
 
-    override init() {
-        super.init()
+    init() {
         if let data = UserDefaults.standard.data(forKey: Self.saveKey),
            let saved = try? JSONDecoder().decode(Saved.self, from: data) {
             lastDone = saved.lastDone
             state = saved.state
             log = saved.log
             restSeconds = saved.restSeconds
-            sound = saved.state?.sound ?? .notification
         }
-        UNUserNotificationCenter.current().delegate = self
-        tone.onFinish = { [weak self] ok in self?.note("end sound played by app, ok=\(ok)") }
+        workout.onNote = { [weak self] in self?.note($0) }
+        speaker.onNote = { [weak self] in self?.note($0) }
         DoneRouter.onDone = { [weak self] id in await self?.done(id, from: "card") }
+        if state != nil { note("WARNING: app was relaunched mid-test, workout session lost") }
     }
 
     func start() async {
-        if sound == .notification {
-            let center = UNUserNotificationCenter.current()
-            _ = try? await center.requestAuthorization(options: [.alert, .sound])
-            let settings = await center.notificationSettings()
-            if settings.authorizationStatus != .authorized || settings.soundSetting != .enabled {
-                note("WARNING: notification sound is off in Settings")
-            }
+        do {
+            try await workout.start()
+        } catch {
+            note("workout session FAILED: \(error.localizedDescription)")
+            return
         }
         for card in Card.activities { await card.end(nil, dismissalPolicy: .immediate) }
-        let state = State(setsDone: 0, restEnd: nil, nextSetID: UUID(), sound: sound)
+        let state = State(setsDone: 0, restEnd: nil, nextSetID: UUID(), nextSet: TestPlan.label(at: 0))
         do {
             _ = try Card.request(
                 attributes: RestActivityAttributes(), content: .init(state: state, staleDate: nil))
             lastDone = nil
             self.state = state
-            note("started: \(sound.rawValue), rest \(restSeconds)s")
+            note("started, rest \(restSeconds)s")
+            speaker.speak(TestPlan.cue(at: 0))
         } catch {
+            workout.end()
             note("card start FAILED: \(error.localizedDescription)")
         }
     }
@@ -79,18 +77,19 @@ final class RestTest: NSObject, UNUserNotificationCenterDelegate {
         next.setsDone += 1
         next.restEnd = end
         next.nextSetID = UUID()
+        next.nextSet = TestPlan.label(at: next.setsDone)
         state = next
         note("set \(next.setsDone) done from \(source)")
 
-        // Before audio starts: the card update is what question A tests.
+        speaker.stop()
+        startRest(until: end, thenSpeak: TestPlan.cue(at: next.setsDone))
         await updateCard(next, end: end)
-        guard state == next else { return }
-        await scheduleSound(at: end)
     }
 
     func end() async {
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [Self.notificationID])
-        tone.stop()
+        restTimer?.cancel()
+        speaker.stop()
+        workout.end()
         state = nil
         for card in Card.activities { await card.end(nil, dismissalPolicy: .immediate) }
         note("ended")
@@ -112,30 +111,15 @@ final class RestTest: NSObject, UNUserNotificationCenterDelegate {
             : "card NOT updated, reads back \(shown.map(String.init) ?? "nothing")")
     }
 
-    private func scheduleSound(at end: Date) async {
-        let rest = max(1, end.timeIntervalSinceNow)
-        switch sound {
-        case .notification:
-            let content = UNMutableNotificationContent()
-            content.title = "Rest over"
-            content.sound = .default
-            // The same identifier replaces the previous rest's reminder.
-            let request = UNNotificationRequest(
-                identifier: Self.notificationID, content: content,
-                trigger: UNTimeIntervalNotificationTrigger(timeInterval: rest, repeats: false))
-            do {
-                try await UNUserNotificationCenter.current().add(request)
-                note("notification scheduled")
-            } catch {
-                note("notification FAILED: \(error.localizedDescription)")
-            }
-        case .appAudio:
-            do {
-                try tone.start(after: rest)
-                note("app audio started")
-            } catch {
-                note("app audio FAILED: \(error.localizedDescription)")
-            }
+    private func startRest(until end: Date, thenSpeak cue: String) {
+        if !workout.isRunning { note("WARNING: workout session is not running") }
+        restTimer?.cancel()
+        restTimer = Task {
+            try? await Task.sleep(for: .seconds(end.timeIntervalSinceNow), tolerance: .zero, clock: .continuous)
+            guard !Task.isCancelled else { return }
+            let late = Date().timeIntervalSince(end).formatted(.number.precision(.fractionLength(1)))
+            note("rest over, timer \(late)s late")
+            speaker.speak(cue)
         }
     }
 
@@ -149,11 +133,5 @@ final class RestTest: NSObject, UNUserNotificationCenterDelegate {
     private func save() {
         let saved = Saved(state: state, restSeconds: restSeconds, lastDone: lastDone, log: log)
         UserDefaults.standard.set(try? JSONEncoder().encode(saved), forKey: Self.saveKey)
-    }
-
-    nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
-    ) async -> UNNotificationPresentationOptions {
-        [.banner, .sound]
     }
 }

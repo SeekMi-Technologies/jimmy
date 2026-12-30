@@ -20,6 +20,10 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>NSHealthShareUsageDescription</key>
+	<string>Jimmy Test does not read your Health data.</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>Jimmy Test runs a workout session so it can speak while locked. It saves nothing.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIBackgroundModes</key>

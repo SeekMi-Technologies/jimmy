@@ -18,15 +18,13 @@ struct ContentView: View {
                 Section {
                     if let state = test.state {
                         LabeledContent("Sets done", value: "\(state.setsDone)")
+                        LabeledContent("Next", value: state.nextSet)
                         if let end = state.restEnd {
                             LabeledContent("Rest") { Text(end, style: .timer).monospacedDigit() }
                         }
                         Button("Done") { Task { await test.done(state.nextSetID, from: "app") } }
                         Button("End", role: .destructive) { Task { await test.end() } }
                     } else {
-                        Picker("End sound", selection: $test.sound) {
-                            ForEach(SoundOption.allCases, id: \.self) { Text($0.rawValue) }
-                        }
                         Picker("Rest", selection: $test.restSeconds) {
                             ForEach([30, 60, 90], id: \.self) { Text("\($0)s") }
                         }

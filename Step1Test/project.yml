@@ -25,10 +25,16 @@ targets:
         CFBundleDisplayName: Jimmy Test
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSHealthShareUsageDescription: Jimmy Test does not read your Health data.
+        NSHealthUpdateUsageDescription: Jimmy Test runs a workout session so it can speak while locked. It saves nothing.
         NSSupportsLiveActivities: true
         UIBackgroundModes: [audio]
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+    entitlements:
+      path: App/JimmyStep1.entitlements
+      properties:
+        com.apple.developer.healthkit: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.seekmi.jimmystep1

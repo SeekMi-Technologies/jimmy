@@ -7,10 +7,12 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		01673406C1C08ACC5F442788 /* RestTonePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 635AFDDBE090F6A8723391AC /* RestTonePlayer.swift */; };
 		3C4F02C703212EB8E75FB298 /* RestActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CF7EC0A29349B731F6489B3 /* RestActivityWidget.swift */; };
 		53494F11D48ACC1AB7C3795F /* RestActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE113971F634908EA4E0FD33 /* RestActivity.swift */; };
+		5C831D1419DCF23E13D668CE /* WorkoutKeepAlive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FED8D881ABFCB8A8CF2E3F1 /* WorkoutKeepAlive.swift */; };
 		5EB907772C7AD9569AF23573 /* RestTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 085890ACE5B2AE642B7D749C /* RestTest.swift */; };
+		729BABDB818C158F5C946E20 /* TestPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24103542FD9C187313AA6702 /* TestPlan.swift */; };
+		8A3A7AAE4D8C6563310D3828 /* CueSpeaker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 633B2ED7587B546843D37CAC /* CueSpeaker.swift */; };
 		956B3998964F994FA5847A9D /* RestActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE113971F634908EA4E0FD33 /* RestActivity.swift */; };
 		989078F1F8A0ED9C615C51F5 /* JimmyStep1LiveActivity.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = D90947E10A72FD67B5CFA55C /* JimmyStep1LiveActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		AFCDC77B5BA6B144E75F5BF5 /* JimmyStep1App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D5BDC5496B6B06E820B24C0 /* JimmyStep1App.swift */; };
@@ -42,12 +44,15 @@
 
 /* Begin PBXFileReference section */
 		085890ACE5B2AE642B7D749C /* RestTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RestTest.swift; sourceTree = "<group>"; };
+		24103542FD9C187313AA6702 /* TestPlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestPlan.swift; sourceTree = "<group>"; };
 		38E3A4729984D4BD95F223C2 /* JimmyStep1.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = JimmyStep1.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		3FED8D881ABFCB8A8CF2E3F1 /* WorkoutKeepAlive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutKeepAlive.swift; sourceTree = "<group>"; };
 		62F307DE8BF4122CF0CAC520 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
-		635AFDDBE090F6A8723391AC /* RestTonePlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RestTonePlayer.swift; sourceTree = "<group>"; };
+		633B2ED7587B546843D37CAC /* CueSpeaker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CueSpeaker.swift; sourceTree = "<group>"; };
 		6CF7EC0A29349B731F6489B3 /* RestActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RestActivityWidget.swift; sourceTree = "<group>"; };
 		94F2A47D2C60B191AE4BBC9E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		9D5BDC5496B6B06E820B24C0 /* JimmyStep1App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JimmyStep1App.swift; sourceTree = "<group>"; };
+		AC529F73DEFFB23A3146E75F /* JimmyStep1.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = JimmyStep1.entitlements; sourceTree = "<group>"; };
 		AE113971F634908EA4E0FD33 /* RestActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RestActivity.swift; sourceTree = "<group>"; };
 		D90947E10A72FD67B5CFA55C /* JimmyStep1LiveActivity.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = JimmyStep1LiveActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -64,10 +69,13 @@
 		5ACC3314BA1BF4C088D8A229 /* App */ = {
 			isa = PBXGroup;
 			children = (
+				633B2ED7587B546843D37CAC /* CueSpeaker.swift */,
 				62F307DE8BF4122CF0CAC520 /* Info.plist */,
+				AC529F73DEFFB23A3146E75F /* JimmyStep1.entitlements */,
 				9D5BDC5496B6B06E820B24C0 /* JimmyStep1App.swift */,
 				085890ACE5B2AE642B7D749C /* RestTest.swift */,
-				635AFDDBE090F6A8723391AC /* RestTonePlayer.swift */,
+				24103542FD9C187313AA6702 /* TestPlan.swift */,
+				3FED8D881ABFCB8A8CF2E3F1 /* WorkoutKeepAlive.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -190,10 +198,12 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				8A3A7AAE4D8C6563310D3828 /* CueSpeaker.swift in Sources */,
 				AFCDC77B5BA6B144E75F5BF5 /* JimmyStep1App.swift in Sources */,
 				53494F11D48ACC1AB7C3795F /* RestActivity.swift in Sources */,
 				5EB907772C7AD9569AF23573 /* RestTest.swift in Sources */,
-				01673406C1C08ACC5F442788 /* RestTonePlayer.swift in Sources */,
+				729BABDB818C158F5C946E20 /* TestPlan.swift in Sources */,
+				5C831D1419DCF23E13D668CE /* WorkoutKeepAlive.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -281,6 +291,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = App/JimmyStep1.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = App/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -313,6 +324,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = App/JimmyStep1.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = App/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (

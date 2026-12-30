@@ -2,11 +2,6 @@ import ActivityKit
 import AppIntents
 import Foundation
 
-enum SoundOption: String, Codable, CaseIterable {
-    case notification = "Notification"
-    case appAudio = "App audio"
-}
-
 struct RestActivityAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {
         var setsDone: Int
@@ -14,7 +9,7 @@ struct RestActivityAttributes: ActivityAttributes {
         var restEnd: Date?
         /// Identifies the next set, so one button counts at most once.
         var nextSetID: UUID
-        var sound: SoundOption
+        var nextSet: String
     }
 }
 
@@ -24,23 +19,6 @@ enum DoneRouter {
 }
 
 struct DoneIntent: LiveActivityIntent {
-    static let title: LocalizedStringResource = "Done"
-    static let isDiscoverable = false
-
-    @Parameter(title: "Set") var setID: String
-
-    init() {}
-    init(setID: UUID) { self.setID = setID.uuidString }
-
-    @MainActor
-    func perform() async throws -> some IntentResult {
-        if let id = UUID(uuidString: setID) { await DoneRouter.onDone?(id) }
-        return .result()
-    }
-}
-
-/// Separate from DoneIntent so the notification test never runs with audio privileges.
-struct DoneWithAudioIntent: LiveActivityIntent, AudioPlaybackIntent {
     static let title: LocalizedStringResource = "Done"
     static let isDiscoverable = false
 
